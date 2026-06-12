@@ -1,0 +1,1655 @@
+﻿SCATTER SOURCE SNAPSHOT - 20260512_105116
+PROJECT ROOT: C:\Projects\scatter-react
+
+============================================================
+FILE: package.json
+============================================================
+{
+  "name": "scatter-react",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2",
+    "@tauri-apps/plugin-fs": "^2.5.1",
+    "@tauri-apps/plugin-opener": "^2.5.4",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2",
+    "@types/react": "^19.1.8",
+    "@types/react-dom": "^19.1.6",
+    "@vitejs/plugin-react": "^4.6.0",
+    "typescript": "~5.8.3",
+    "vite": "^7.0.4"
+  }
+}
+
+
+============================================================
+FILE: vite.config.ts
+============================================================
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+
+// @ts-expect-error process is a nodejs global
+const host = process.env.TAURI_DEV_HOST;
+
+// https://vite.dev/config/
+export default defineConfig(async () => ({
+  plugins: [react()],
+
+  // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
+  //
+  // 1. prevent Vite from obscuring rust errors
+  clearScreen: false,
+  // 2. tauri expects a fixed port, fail if that port is not available
+  server: {
+    port: 1420,
+    strictPort: true,
+    host: host || false,
+    hmr: host
+      ? {
+          protocol: "ws",
+          host,
+          port: 1421,
+        }
+      : undefined,
+    watch: {
+      // 3. tell Vite to ignore watching `src-tauri`
+      ignored: ["**/src-tauri/**"],
+    },
+  },
+}));
+
+
+============================================================
+FILE: tsconfig.json
+============================================================
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "useDefineForClassFields": true,
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "skipLibCheck": true,
+
+    /* Bundler mode */
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "jsx": "react-jsx",
+
+    /* Linting */
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": ["src"],
+  "references": [{ "path": "./tsconfig.node.json" }]
+}
+
+
+============================================================
+FILE: tsconfig.node.json
+============================================================
+{
+  "compilerOptions": {
+    "composite": true,
+    "skipLibCheck": true,
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "allowSyntheticDefaultImports": true
+  },
+  "include": ["vite.config.ts"]
+}
+
+
+============================================================
+FILE: index.html
+============================================================
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tauri + React + Typescript</title>
+  </head>
+
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+
+
+============================================================
+FILE: src\App.tsx
+============================================================
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { appDataDir, join } from "@tauri-apps/api/path";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { mkdir, writeFile, BaseDirectory } from "@tauri-apps/plugin-fs";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import "./App.css";
+
+type BoardObject = {
+  id: string;
+  type: "note" | "file" | "image" | "link";
+  x: number;
+  y: number;
+  z: number;
+  w?: number;
+  h?: number;
+  title: string;
+  body?: string;
+  color?: string;
+  path?: string;
+  image?: string;
+  url?: string;
+  deletedAt?: number;
+};
+
+const BOARD_KEY = "scatter-board-v12-image-repair";
+const TRASH_KEY = "scatter-trash-v12-image-repair";
+const SETTINGS_KEY = "scatter-settings-v01";
+
+const appWindow = getCurrentWindow();
+
+const starterObjects: BoardObject[] = [
+  {
+    id: "note-1",
+    type: "note",
+    x: 80,
+    y: 80,
+    z: 1,
+    title: "Scatter v0.12 Image Repair",
+    body: "Files open through Rust. Dropped images should preview directly on the board.",
+    color: "#fff3a3",
+    w: 330,
+  },
+];
+
+const imageExtensions = /\.(png|jpg|jpeg|gif|webp|bmp|svg|jfif|avif|heic|heif)(\?.*)?$/i;
+
+const isImagePath = (value: string) => imageExtensions.test(value);
+
+const isImageFile = (file: File) =>
+  file.type.startsWith("image/") || isImagePath(file.name || "");
+
+const safeFileName = (name: string) =>
+  name.replace(/[<>:"/\\|?*\x00-\x1F]/g, "_").slice(0, 180);
+
+const looksLikeUrl = (value: string) =>
+  value.startsWith("http://") || value.startsWith("https://");
+
+function App() {
+  const [objects, setObjects] = useState<BoardObject[]>([]);
+  const [trash, setTrash] = useState<BoardObject[]>([]);
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [resizeId, setResizeId] = useState<string | null>(null);
+  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
+  const [resizeStart, setResizeStart] = useState({ x: 0, y: 0, w: 0, h: 0 });
+  const [activeNote, setActiveNote] = useState<BoardObject | null>(null);
+  const [activeImage, setActiveImage] = useState<BoardObject | null>(null);
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [trashHot, setTrashHot] = useState(false);
+  const [statusMessage, setStatusMessage] = useState("");
+  const [isPinned, setIsPinned] = useState(false);
+  const [isLocked, setIsLocked] = useState(false);
+  const [isAlwaysOnTop, setIsAlwaysOnTop] = useState(false);
+
+  const trashRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const savedBoard = localStorage.getItem(BOARD_KEY);
+    const savedTrash = localStorage.getItem(TRASH_KEY);
+    const savedSettings = localStorage.getItem(SETTINGS_KEY);
+
+    setObjects(savedBoard ? JSON.parse(savedBoard) : starterObjects);
+    setTrash(savedTrash ? JSON.parse(savedTrash) : []);
+
+    if (savedSettings) {
+      const settings = JSON.parse(savedSettings);
+      setIsLocked(Boolean(settings.isLocked));
+      setIsAlwaysOnTop(Boolean(settings.isAlwaysOnTop));
+    }
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem(BOARD_KEY, JSON.stringify(objects));
+  }, [objects]);
+
+  useEffect(() => {
+    localStorage.setItem(TRASH_KEY, JSON.stringify(trash));
+  }, [trash]);
+
+  useEffect(() => {
+    localStorage.setItem(
+      SETTINGS_KEY,
+      JSON.stringify({ isLocked, isAlwaysOnTop })
+    );
+  }, [isLocked, isAlwaysOnTop]);
+
+  const showStatus = (message: string) => {
+    setStatusMessage(message);
+    window.setTimeout(() => setStatusMessage(""), 3000);
+  };
+
+  const addObject = (obj: Omit<BoardObject, "id" | "z">) => {
+    setObjects((prev) => [
+      ...prev,
+      {
+        ...obj,
+        id: crypto.randomUUID(),
+        z: Math.max(...prev.map((n) => n.z), 0) + 1,
+      },
+    ]);
+  };
+
+  const ensureArtifactDir = async () => {
+    await mkdir("artifacts", {
+      baseDir: BaseDirectory.AppData,
+      recursive: true,
+    });
+  };
+
+  const readFileAsDataUrl = (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+
+      reader.onload = () => resolve(reader.result as string);
+      reader.onerror = () => reject(reader.error);
+
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const saveDroppedFile = async (file: File) => {
+    await ensureArtifactDir();
+
+    const cleanName = safeFileName(file.name || "scatter-file");
+    const storedName = `${Date.now()}-${crypto.randomUUID()}-${cleanName}`;
+    const relativePath = `artifacts/${storedName}`;
+    const bytes = new Uint8Array(await file.arrayBuffer());
+
+    await writeFile(relativePath, bytes, {
+      baseDir: BaseDirectory.AppData,
+    });
+
+    const root = await appDataDir();
+    return await join(root, relativePath);
+  };
+
+  const addImageUrl = (url: string, x: number, y: number, title = "Web image") => {
+    addObject({
+      type: "image",
+      x,
+      y,
+      w: 340,
+      title,
+      image: url,
+      url,
+    });
+  };
+
+  const addDomFile = async (file: File, x: number, y: number, index = 0) => {
+    const itemX = x + index * 24;
+    const itemY = y + index * 24;
+
+    try {
+      const imageLike = isImageFile(file);
+      const preview = imageLike ? await readFileAsDataUrl(file) : undefined;
+      const path = await saveDroppedFile(file);
+
+      if (imageLike) {
+        addObject({
+          type: "image",
+          x: itemX,
+          y: itemY,
+          w: 340,
+          title: file.name || "Image",
+          path,
+          image: preview,
+        });
+
+        return;
+      }
+
+      addObject({
+        type: "file",
+        x: itemX,
+        y: itemY,
+        w: 300,
+        title: file.name || "File",
+        path,
+        body: file.name || path,
+      });
+    } catch (error) {
+      console.error(error);
+      showStatus("Could not save dropped file into Scatter storage.");
+    }
+  };
+
+  const createTextOrLink = (text: string, x: number, y: number) => {
+    const clean = text.trim();
+    if (!clean) return;
+
+    if (looksLikeUrl(clean)) {
+      if (isImagePath(clean)) {
+        addImageUrl(clean, x, y, "Web image");
+        return;
+      }
+
+      let title = clean;
+
+      try {
+        title = new URL(clean).hostname;
+      } catch {
+        title = "Link";
+      }
+
+      addObject({
+        type: "link",
+        x,
+        y,
+        w: 280,
+        title,
+        url: clean,
+        body: clean,
+      });
+
+      return;
+    }
+
+    addObject({
+      type: "note",
+      x,
+      y,
+      w: 240,
+      title: clean.length > 40 ? clean.slice(0, 40) + "..." : clean,
+      body: clean,
+      color: "#fff3a3",
+    });
+  };
+
+  const createImageFromClipboardFile = (file: File, x: number, y: number) => {
+    const reader = new FileReader();
+
+    reader.onload = () => {
+      addObject({
+        type: "image",
+        x,
+        y,
+        w: 340,
+        title: file.name || "Clipboard image",
+        image: reader.result as string,
+      });
+    };
+
+    reader.readAsDataURL(file);
+  };
+
+  const bringToFront = (id: string) => {
+    setObjects((prev) => {
+      const nextZ = Math.max(...prev.map((n) => n.z), 0) + 1;
+      return prev.map((n) => (n.id === id ? { ...n, z: nextZ } : n));
+    });
+  };
+
+  const moveToTrash = (id: string) => {
+    const item = objects.find((n) => n.id === id);
+    if (!item) return;
+
+    setObjects((prev) => prev.filter((n) => n.id !== id));
+    setTrash((prev) => [{ ...item, deletedAt: Date.now() }, ...prev]);
+    setActiveNote(null);
+    setActiveImage(null);
+  };
+
+  const restoreFromTrash = (id: string) => {
+    const item = trash.find((n) => n.id === id);
+    if (!item) return;
+
+    const { deletedAt, ...restored } = item;
+
+    setTrash((prev) => prev.filter((n) => n.id !== id));
+
+    setObjects((prev) => [
+      {
+        ...restored,
+        x: Math.min(restored.x, window.innerWidth - 380),
+        y: Math.min(restored.y, window.innerHeight - 280),
+        z: Math.max(...prev.map((n) => n.z), 0) + 1,
+      },
+      ...prev,
+    ]);
+
+    setTrashOpen(false);
+  };
+
+  const emptyTrash = () => {
+    setTrash([]);
+    setTrashOpen(false);
+  };
+
+  const isOverTrash = (x: number, y: number) => {
+    const bin = trashRef.current;
+    if (!bin) return false;
+
+    const box = bin.getBoundingClientRect();
+
+    return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+  };
+
+  const openArtifact = async (item: BoardObject) => {
+    if (isLocked) return;
+
+    bringToFront(item.id);
+
+    try {
+      if (item.type === "note") {
+        setActiveNote(item);
+        return;
+      }
+
+      if (item.type === "link" && item.url) {
+        await openUrl(item.url);
+        return;
+      }
+
+      if ((item.type === "file" || item.type === "image") && item.path) {
+        await invoke("open_artifact_path", { path: item.path });
+        return;
+      }
+
+      if (item.type === "image" && item.image) {
+        setActiveImage(item);
+        return;
+      }
+
+      showStatus("No openable source found.");
+    } catch (error) {
+      console.error(error);
+      showStatus("Could not open artifact. Source may be missing or inaccessible.");
+    }
+  };
+
+  const artifactBadge = (item: BoardObject) => {
+    if (item.type === "note") return "NOTE";
+    if (item.type === "link") return "URL";
+    if (item.type === "image") return "IMG";
+
+    const name = item.title.toLowerCase();
+
+    if (name.endsWith(".pdf")) return "PDF";
+    if (name.endsWith(".xlsx") || name.endsWith(".xls")) return "XLS";
+    if (name.endsWith(".docx") || name.endsWith(".doc")) return "DOC";
+    if (name.endsWith(".pptx") || name.endsWith(".ppt")) return "PPT";
+    if (name.endsWith(".txt")) return "TXT";
+    if (name.endsWith(".json")) return "JSON";
+
+    return "FILE";
+  };
+
+  useEffect(() => {
+    const handlePaste = (e: ClipboardEvent) => {
+      if (isLocked) return;
+
+      const x = 180 + Math.random() * 240;
+      const y = 120 + Math.random() * 180;
+
+      const items = e.clipboardData?.items;
+
+      if (items) {
+        for (const item of items) {
+          if (item.type.startsWith("image/")) {
+            const file = item.getAsFile();
+
+            if (file) {
+              createImageFromClipboardFile(file, x, y);
+              return;
+            }
+          }
+        }
+      }
+
+      const html = e.clipboardData?.getData("text/html");
+
+      if (html) {
+        const imgMatch = html.match(/<img[^>]+src=["']([^"']+)["']/i);
+
+        if (imgMatch?.[1]) {
+          addImageUrl(imgMatch[1], x, y, "Clipboard image");
+          return;
+        }
+      }
+
+      const text = e.clipboardData?.getData("text");
+
+      if (text) {
+        createTextOrLink(text, x, y);
+      }
+    };
+
+    window.addEventListener("paste", handlePaste);
+
+    return () => {
+      window.removeEventListener("paste", handlePaste);
+    };
+  }, [isLocked, objects]);
+
+  useEffect(() => {
+    const handleDomDrop = async (e: DragEvent) => {
+      e.preventDefault();
+
+      if (isLocked) return;
+
+      const x = e.clientX;
+      const y = e.clientY;
+      const dt = e.dataTransfer;
+
+      if (!dt) return;
+
+      const files = dt.files;
+
+      if (files && files.length > 0) {
+        for (const [index, file] of Array.from(files).entries()) {
+          await addDomFile(file, x, y, index);
+        }
+
+        return;
+      }
+
+      const html = dt.getData("text/html");
+
+      if (html) {
+        const imgMatch = html.match(/<img[^>]+src=["']([^"']+)["']/i);
+
+        if (imgMatch?.[1]) {
+          addImageUrl(imgMatch[1], x, y, "Dragged image");
+          return;
+        }
+      }
+
+      const uri = dt.getData("text/uri-list");
+
+      if (uri) {
+        if (isImagePath(uri)) {
+          addImageUrl(uri, x, y, "Dragged image");
+          return;
+        }
+
+        createTextOrLink(uri, x, y);
+        return;
+      }
+
+      const text = dt.getData("text/plain");
+
+      if (text) {
+        if (isImagePath(text)) {
+          addImageUrl(text, x, y, "Dragged image");
+          return;
+        }
+
+        createTextOrLink(text, x, y);
+      }
+    };
+
+    const preventDefault = (e: DragEvent) => {
+      e.preventDefault();
+    };
+
+    window.addEventListener("drop", handleDomDrop);
+    window.addEventListener("dragover", preventDefault);
+
+    return () => {
+      window.removeEventListener("drop", handleDomDrop);
+      window.removeEventListener("dragover", preventDefault);
+    };
+  }, [isLocked, objects]);
+
+  useEffect(() => {
+    const handler = async (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.altKey && e.key.toLowerCase() === "s") {
+        await togglePinned();
+      }
+
+      if (e.ctrlKey && e.altKey && e.key.toLowerCase() === "b") {
+        setIsLocked((prev) => !prev);
+      }
+
+      if (e.key === "Escape" && isPinned) {
+        await unpinBoard();
+      }
+    };
+
+    window.addEventListener("keydown", handler);
+
+    return () => {
+      window.removeEventListener("keydown", handler);
+    };
+  }, [isPinned]);
+
+  const startDrag = (
+    e: React.MouseEvent<HTMLDivElement>,
+    item: BoardObject
+  ) => {
+    if (isLocked) return;
+
+    e.preventDefault();
+    bringToFront(item.id);
+
+    setDragId(item.id);
+    setDragOffset({ x: e.clientX - item.x, y: e.clientY - item.y });
+  };
+
+  const startResize = (
+    e: React.MouseEvent<HTMLDivElement>,
+    item: BoardObject
+  ) => {
+    if (isLocked) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    bringToFront(item.id);
+
+    setResizeId(item.id);
+    setResizeStart({
+      x: e.clientX,
+      y: e.clientY,
+      w: item.w || 240,
+      h: item.h || 140,
+    });
+  };
+
+  const onMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (dragId) {
+      setTrashHot(isOverTrash(e.clientX, e.clientY));
+    }
+
+    if (resizeId && !isLocked) {
+      const dx = e.clientX - resizeStart.x;
+      const dy = e.clientY - resizeStart.y;
+
+      setObjects((prev) =>
+        prev.map((n) =>
+          n.id === resizeId
+            ? {
+                ...n,
+                w: Math.max(160, resizeStart.w + dx),
+                h:
+                  n.type === "image"
+                    ? Math.max(120, resizeStart.h + dy)
+                    : undefined,
+              }
+            : n
+        )
+      );
+
+      return;
+    }
+
+    if (!dragId || isLocked) return;
+
+    setObjects((prev) =>
+      prev.map((n) =>
+        n.id === dragId
+          ? { ...n, x: e.clientX - dragOffset.x, y: e.clientY - dragOffset.y }
+          : n
+      )
+    );
+  };
+
+  const stopMouseActions = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (dragId && isOverTrash(e.clientX, e.clientY)) {
+      moveToTrash(dragId);
+    }
+
+    setDragId(null);
+    setResizeId(null);
+    setTrashHot(false);
+  };
+
+  const addNote = () => {
+    if (isLocked) return;
+
+    addObject({
+      type: "note",
+      x: 120 + objects.length * 24,
+      y: 120 + objects.length * 24,
+      w: 240,
+      title: "New note",
+      body: "",
+      color: "#fff3a3",
+    });
+  };
+
+  const updateActiveNote = (updated: BoardObject) => {
+    setActiveNote(updated);
+    setObjects((prev) => prev.map((n) => (n.id === updated.id ? updated : n)));
+  };
+
+  const resetBoard = () => {
+    localStorage.removeItem(BOARD_KEY);
+    setObjects(starterObjects);
+  };
+
+  const pinBoard = async () => {
+    await appWindow.setFullscreen(true);
+    setIsPinned(true);
+  };
+
+  const unpinBoard = async () => {
+    await appWindow.setFullscreen(false);
+    await appWindow.setAlwaysOnTop(false);
+
+    setIsPinned(false);
+    setIsAlwaysOnTop(false);
+  };
+
+  const togglePinned = async () => {
+    if (isPinned) {
+      await unpinBoard();
+    } else {
+      await pinBoard();
+    }
+  };
+
+  const toggleAlwaysOnTop = async () => {
+    const next = !isAlwaysOnTop;
+
+    await appWindow.setAlwaysOnTop(next);
+    setIsAlwaysOnTop(next);
+  };
+
+  return (
+    <div
+      className={`board ${isLocked ? "locked" : ""}`}
+      onMouseMove={onMouseMove}
+      onMouseUp={stopMouseActions}
+      onMouseLeave={() => {
+        setDragId(null);
+        setResizeId(null);
+        setTrashHot(false);
+      }}
+      tabIndex={0}
+    >
+      <div className="toolbar">
+        <button onClick={addNote} disabled={isLocked}>
+          + Note
+        </button>
+
+        <button onClick={() => setIsLocked((prev) => !prev)}>
+          {isLocked ? "Unlock" : "Lock"}
+        </button>
+
+        <button onClick={togglePinned}>
+          {isPinned ? "Unpin" : "Pin Fullscreen"}
+        </button>
+
+        <button onClick={toggleAlwaysOnTop}>
+          {isAlwaysOnTop ? "Top: On" : "Top: Off"}
+        </button>
+
+        <button onClick={resetBoard} disabled={isLocked}>
+          Reset
+        </button>
+
+        <span>Scatter v0.12 Image Repair â€” previews fixed</span>
+      </div>
+
+      {statusMessage && <div className="statusToast">{statusMessage}</div>}
+
+      {objects.map((item) => (
+        <div
+          key={item.id}
+          className={`note liveArtifact artifact-${item.type}`}
+          title="Double-click to open"
+          style={{
+            left: item.x,
+            top: item.y,
+            zIndex: item.z,
+            width: item.w || 240,
+            minHeight: item.h || 140,
+            background:
+              item.type === "note"
+                ? item.color
+                : item.type === "link"
+                ? "#d8ffd8"
+                : item.type === "image"
+                ? "#ffffff"
+                : "#d6ecff",
+          }}
+          onMouseDown={(e) => startDrag(e, item)}
+          onDoubleClick={() => openArtifact(item)}
+        >
+          <div className="pin" />
+
+          <div className={`typeBadge type-${artifactBadge(item).toLowerCase()}`}>
+            {artifactBadge(item)}
+          </div>
+
+          <strong>{item.title}</strong>
+
+          {item.type === "image" && item.image ? (
+            <img src={item.image} className="boardImage" />
+          ) : (
+            <p>{item.body || item.path || "Double-click to open."}</p>
+          )}
+
+          {!isLocked && (
+            <div
+              className="resizeHandle"
+              onMouseDown={(e) => startResize(e, item)}
+            />
+          )}
+        </div>
+      ))}
+
+      <div
+        ref={trashRef}
+        className={`globalTrash ${trashHot ? "trashHot" : ""}`}
+        onClick={() => setTrashOpen(true)}
+      >
+        <div className="trashLid" />
+        <div className="trashCan">
+          <div className="trashLine" />
+          <div className="trashLine" />
+          <div className="trashLine" />
+        </div>
+        <div className="trashLabel">{trash.length} in Trash</div>
+      </div>
+
+      {trashOpen && (
+        <div className="modalOverlay" onMouseDown={() => setTrashOpen(false)}>
+          <div className="trashModal" onMouseDown={(e) => e.stopPropagation()}>
+            <h2>Trash</h2>
+            <p>Click Restore to immediately return one item to the board.</p>
+
+            <div className="trashList">
+              {trash.length === 0 ? (
+                <div className="emptyTrashText">Trash is empty.</div>
+              ) : (
+                trash.map((item) => (
+                  <div key={item.id} className="trashItem">
+                    <div>
+                      <strong>{item.title}</strong>
+                      <span>
+                        {item.type} Â·{" "}
+                        {item.deletedAt
+                          ? new Date(item.deletedAt).toLocaleString()
+                          : ""}
+                      </span>
+                    </div>
+
+                    <button onClick={() => restoreFromTrash(item.id)}>
+                      Restore
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="modalActions">
+              <button onClick={emptyTrash} disabled={trash.length === 0}>
+                Empty Trash
+              </button>
+
+              <button onClick={() => setTrashOpen(false)}>Done</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeNote && activeNote.type === "note" && !isLocked && (
+        <div className="modalOverlay" onMouseDown={() => setActiveNote(null)}>
+          <div className="modal" onMouseDown={(e) => e.stopPropagation()}>
+            <input
+              value={activeNote.title}
+              onChange={(e) =>
+                updateActiveNote({ ...activeNote, title: e.target.value })
+              }
+            />
+
+            <textarea
+              value={activeNote.body}
+              onChange={(e) =>
+                updateActiveNote({ ...activeNote, body: e.target.value })
+              }
+              placeholder="Dump the deeper note here..."
+            />
+
+            <div className="modalActions">
+              <button onClick={() => moveToTrash(activeNote.id)}>
+                Move to Trash
+              </button>
+
+              <button onClick={() => setActiveNote(null)}>Done</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeImage && activeImage.image && (
+        <div className="modalOverlay" onMouseDown={() => setActiveImage(null)}>
+          <div className="imagePreviewModal" onMouseDown={(e) => e.stopPropagation()}>
+            <div className="imagePreviewHeader">
+              <strong>{activeImage.title}</strong>
+              <button onClick={() => setActiveImage(null)}>Done</button>
+            </div>
+
+            <img src={activeImage.image} className="largePreviewImage" />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;
+
+============================================================
+FILE: src\App.css
+============================================================
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: Segoe UI, Arial, sans-serif;
+}
+
+.board {
+  width: 100vw;
+  height: 100vh;
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 20px 20px, rgba(80, 45, 20, 0.28) 2px, transparent 3px),
+    linear-gradient(45deg, rgba(255,255,255,0.06) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(0,0,0,0.05) 25%, transparent 25%),
+    #9b5f32;
+  background-size: 44px 44px, 28px 28px, 28px 28px;
+  user-select: none;
+}
+
+.board.locked::after {
+  content: "LOCKED";
+  position: fixed;
+  right: 18px;
+  bottom: 14px;
+  z-index: 99998;
+  color: rgba(255,255,255,0.65);
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: 3px;
+}
+
+.toolbar {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 99999;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  background: rgba(40, 24, 12, 0.78);
+  border-radius: 12px;
+  color: white;
+  backdrop-filter: blur(4px);
+}
+
+.toolbar button,
+.modalActions button {
+  border: none;
+  border-radius: 8px;
+  padding: 7px 10px;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.toolbar button:disabled,
+.modalActions button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.toolbar button:hover:not(:disabled),
+.modalActions button:hover:not(:disabled) {
+  filter: brightness(0.92);
+}
+
+.toolbar span {
+  font-size: 13px;
+  opacity: 0.88;
+}
+
+.note {
+  position: absolute;
+  width: 220px;
+  min-height: 140px;
+  padding: 24px 16px 14px;
+  box-shadow: 0 10px 20px rgba(0,0,0,0.35);
+  transform: rotate(-1deg);
+  cursor: grab;
+  border-radius: 4px;
+  color: #231a12;
+}
+
+.locked .note {
+  cursor: default;
+}
+
+.note:active {
+  cursor: grabbing;
+}
+
+.locked .note:active {
+  cursor: default;
+}
+
+.note:nth-child(odd) {
+  transform: rotate(1.2deg);
+}
+
+.note strong {
+  display: block;
+  font-size: 18px;
+  margin-bottom: 8px;
+}
+
+.note p {
+  font-size: 14px;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  margin: 0;
+}
+
+.pin {
+  width: 18px;
+  height: 18px;
+  background: #b40000;
+  border-radius: 50%;
+  position: absolute;
+  top: 7px;
+  left: 50%;
+  transform: translateX(-50%);
+  box-shadow: inset -2px -2px 5px rgba(0,0,0,0.35), 0 2px 5px rgba(0,0,0,0.4);
+}
+
+.modalOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100000;
+  background: rgba(0,0,0,0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.modal {
+  width: min(760px, 90vw);
+  height: min(620px, 85vh);
+  background: #f8f1d6;
+  border-radius: 14px;
+  padding: 18px;
+  box-shadow: 0 20px 60px rgba(0,0,0,0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.modal input {
+  font-size: 24px;
+  font-weight: 800;
+  border: none;
+  border-bottom: 2px solid rgba(0,0,0,0.25);
+  background: transparent;
+  outline: none;
+  padding: 6px;
+}
+
+.modal textarea {
+  flex: 1;
+  resize: none;
+  border: 2px solid rgba(0,0,0,0.18);
+  border-radius: 10px;
+  padding: 12px;
+  font-size: 16px;
+  line-height: 1.45;
+  outline: none;
+  background: rgba(255,255,255,0.55);
+}
+
+.modalActions {
+  display: flex;
+  justify-content: space-between;
+}
+
+.fileCard {
+  background: #d6ecff !important;
+  border-left: 8px solid #4a90e2;
+}
+
+.filePath {
+  font-size: 12px;
+  opacity: 0.72;
+  word-break: break-word;
+}
+
+.linkCard {
+  border-left: 8px solid #3ea14d;
+}
+
+.imageCard {
+  width: 320px;
+}
+
+.boardImage {
+  width: 100%;
+  border-radius: 8px;
+  margin-top: 10px;
+}
+
+.deleteButton {
+  position: absolute;
+  top: 5px;
+  right: 7px;
+  z-index: 5;
+  border: none;
+  background: rgba(255,255,255,0.55);
+  color: #2b1608;
+  font-size: 15px;
+  font-weight: 900;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  cursor: pointer;
+  line-height: 24px;
+}
+
+.deleteButton:hover {
+  background: rgba(180,0,0,0.85);
+  color: white;
+}
+
+.resizeHandle {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  opacity: 0.45;
+  background:
+    linear-gradient(135deg, transparent 0 45%, rgba(0,0,0,0.45) 45% 55%, transparent 55%),
+    linear-gradient(135deg, transparent 0 65%, rgba(0,0,0,0.45) 65% 75%, transparent 75%);
+}
+
+.resizeHandle:hover {
+  opacity: 0.9;
+}
+
+.globalTrash {
+  position: fixed;
+  right: 18px;
+  bottom: 16px;
+  z-index: 99998;
+  width: 74px;
+  height: 92px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.78;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+  pointer-events: auto;
+}
+
+.trashHot {
+  transform: scale(1.18);
+  opacity: 1;
+}
+
+.trashLid {
+  width: 48px;
+  height: 8px;
+  background: #d8d8d8;
+  border: 2px solid #222;
+  border-radius: 3px;
+  margin-bottom: 2px;
+}
+
+.trashCan {
+  width: 42px;
+  height: 54px;
+  background: #efefef;
+  border: 2px solid #222;
+  border-radius: 4px 4px 9px 9px;
+  display: flex;
+  justify-content: space-around;
+  padding: 6px 7px;
+  box-shadow: inset 0 0 7px rgba(0,0,0,0.18);
+}
+
+.trashLine {
+  width: 2px;
+  height: 38px;
+  background: #555;
+}
+
+.trashLabel {
+  margin-top: 4px;
+  font-size: 11px;
+  color: white;
+  text-shadow: 0 1px 2px black;
+  font-weight: 800;
+}
+
+.trashModal {
+  width: min(700px, 90vw);
+  max-height: min(680px, 88vh);
+  background: #f8f1d6;
+  border-radius: 14px;
+  padding: 18px;
+  box-shadow: 0 20px 60px rgba(0,0,0,0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.trashModal h2 {
+  margin: 0;
+}
+
+.trashModal p {
+  margin: 0 0 8px;
+  opacity: 0.78;
+}
+
+.trashList {
+  overflow-y: auto;
+  max-height: 440px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.trashItem {
+  background: rgba(255,255,255,0.65);
+  border: 1px solid rgba(0,0,0,0.16);
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+}
+
+.trashItem span {
+  display: block;
+  font-size: 12px;
+  opacity: 0.7;
+  margin-top: 4px;
+}
+
+.emptyTrashText {
+  padding: 20px;
+  text-align: center;
+  opacity: 0.7;
+}
+
+.liveArtifact {
+  transition: box-shadow 0.12s ease, transform 0.12s ease;
+}
+
+.liveArtifact:hover {
+  box-shadow: 0 14px 26px rgba(0,0,0,0.48);
+}
+
+.statusToast {
+  position: fixed;
+  top: 58px;
+  left: 16px;
+  z-index: 100002;
+  background: rgba(20,20,20,0.86);
+  color: white;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.imagePreviewModal {
+  width: min(1000px, 92vw);
+  height: min(760px, 90vh);
+  background: #1e1e1e;
+  border-radius: 14px;
+  padding: 14px;
+  box-shadow: 0 20px 60px rgba(0,0,0,0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.imagePreviewHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: white;
+}
+
+.imagePreviewHeader button {
+  border: none;
+  border-radius: 8px;
+  padding: 7px 10px;
+  cursor: pointer;
+  font-weight: 800;
+}
+
+.largePreviewImage {
+  flex: 1;
+  min-height: 0;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 8px;
+  background: white;
+}
+
+.note strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+  line-height: 1.18;
+}
+
+.note p {
+  max-height: 84px;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.typeBadge {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  z-index: 6;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.5px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: rgba(0,0,0,0.65);
+  color: white;
+}
+
+.type-url {
+  background: #2575c4;
+}
+
+.type-img {
+  background: #6b4bb8;
+}
+
+.type-pdf {
+  background: #b52b2b;
+}
+
+.type-xls {
+  background: #237a42;
+}
+
+.type-doc {
+  background: #2d5faf;
+}
+
+.type-ppt {
+  background: #b85d2b;
+}
+
+.type-txt {
+  background: #555;
+}
+
+.type-note {
+  background: #8a6d00;
+}
+
+.type-file {
+  background: #444;
+}
+
+.liveArtifact {
+  transition: box-shadow 0.12s ease, transform 0.12s ease;
+}
+
+.liveArtifact:hover {
+  box-shadow: 0 14px 26px rgba(0,0,0,0.48);
+}
+
+.statusToast {
+  position: fixed;
+  top: 58px;
+  left: 16px;
+  z-index: 100002;
+  background: rgba(20,20,20,0.86);
+  color: white;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.imagePreviewModal {
+  width: min(1000px, 92vw);
+  height: min(760px, 90vh);
+  background: #1e1e1e;
+  border-radius: 14px;
+  padding: 14px;
+  box-shadow: 0 20px 60px rgba(0,0,0,0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.imagePreviewHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: white;
+}
+
+.imagePreviewHeader button {
+  border: none;
+  border-radius: 8px;
+  padding: 7px 10px;
+  cursor: pointer;
+  font-weight: 800;
+}
+
+.largePreviewImage {
+  flex: 1;
+  min-height: 0;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 8px;
+  background: white;
+}
+
+
+============================================================
+FILE: src\main.tsx
+============================================================
+import React from "react";
+import ReactDOM from "react-dom/client";
+import App from "./App";
+
+ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>,
+);
+
+
+============================================================
+FILE: src\index.css
+============================================================
+[MISSING]
+
+============================================================
+FILE: src-tauri\Cargo.toml
+============================================================
+[package]
+name = "scatter-react"
+version = "0.1.0"
+description = "A Tauri App"
+authors = ["you"]
+edition = "2021"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "scatter_react_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri-plugin-fs = "2"
+
+
+
+============================================================
+FILE: src-tauri\tauri.conf.json
+============================================================
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "scatter-react",
+  "version": "0.1.0",
+  "identifier": "com.micha.scatter",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "scatter-react",
+        "width": 800,
+        "height": 600,
+    	"dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}
+
+
+============================================================
+FILE: src-tauri\src\main.rs
+============================================================
+// Prevents additional console window on Windows in release, DO NOT REMOVE!!
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+fn main() {
+    scatter_react_lib::run()
+}
+
+
+============================================================
+FILE: src-tauri\src\lib.rs
+============================================================
+use std::path::Path;
+use std::process::Command;
+
+#[tauri::command]
+fn open_artifact_path(path: String) -> Result<(), String> {
+    if !Path::new(&path).exists() {
+        return Err(format!("Path does not exist: {}", path));
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("explorer.exe")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| format!("Failed to open path: {}", e))?;
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| format!("Failed to open path: {}", e))?;
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        Command::new("xdg-open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| format!("Failed to open path: {}", e))?;
+    }
+
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![open_artifact_path])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
+
+
