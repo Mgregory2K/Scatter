@@ -12,18 +12,41 @@ body,
   font-family: Segoe UI, Arial, sans-serif;
 }
 
+/* Corkboard surface. Purely procedural (layered gradients) so it covers any
+   window size / aspect ratio with no fixed image and near-zero cost. The three
+   100%-sized layers are soft lighting/vignette; the rest are tiled cork grain. */
 .board {
   width: 100vw;
   height: 100vh;
   position: relative;
   overflow: hidden;
-  background:
-    radial-gradient(circle at 20px 20px, rgba(80, 45, 20, 0.28) 2px, transparent 3px),
-    linear-gradient(45deg, rgba(255,255,255,0.06) 25%, transparent 25%),
-    linear-gradient(-45deg, rgba(0,0,0,0.05) 25%, transparent 25%),
-    #9b5f32;
-  background-size: 44px 44px, 28px 28px, 28px 28px;
+  background-color: #b17b46;
+  background-image:
+    radial-gradient(130% 110% at 50% -10%, rgba(255, 238, 205, 0.18), transparent 55%),
+    radial-gradient(150% 130% at 50% 115%, rgba(38, 19, 7, 0.5), transparent 60%),
+    radial-gradient(70% 60% at 22% 28%, rgba(158, 104, 58, 0.28), transparent 60%),
+    radial-gradient(60% 60% at 80% 72%, rgba(120, 74, 38, 0.3), transparent 60%),
+    radial-gradient(circle at 7px 9px, rgba(74, 44, 20, 0.34) 0 1.6px, transparent 2.6px),
+    radial-gradient(circle at 20px 4px, rgba(206, 158, 104, 0.26) 0 1.1px, transparent 2.1px),
+    radial-gradient(circle at 4px 19px, rgba(58, 34, 15, 0.3) 0 1.5px, transparent 2.5px),
+    radial-gradient(circle at 14px 13px, rgba(92, 56, 27, 0.22) 0 2px, transparent 3px);
+  background-size:
+    100% 100%, 100% 100%, 100% 100%, 100% 100%,
+    23px 23px, 29px 26px, 26px 29px, 37px 41px;
   user-select: none;
+}
+
+/* Wooden frame + edge shadow. Fixed + inset so it scales to the window. */
+.board::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 0 9px #6d4526,
+    inset 0 0 0 12px rgba(0, 0, 0, 0.32),
+    inset 0 0 70px rgba(28, 13, 4, 0.55);
 }
 
 .board.locked::after {
@@ -89,10 +112,13 @@ body,
   flex-direction: column;
   gap: 6px;
   overflow: hidden;
-  box-shadow: 0 10px 20px rgba(0,0,0,0.35);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.3),
+    0 9px 16px rgba(0, 0, 0, 0.34),
+    0 20px 34px rgba(0, 0, 0, 0.2);
   transform: rotate(-1deg);
   cursor: grab;
-  border-radius: 4px;
+  border-radius: 3px;
   color: #231a12;
 }
 
@@ -135,15 +161,32 @@ body,
 }
 
 .pin {
-  width: 18px;
-  height: 18px;
-  background: #b40000;
+  width: 17px;
+  height: 17px;
   border-radius: 50%;
   position: absolute;
-  top: 7px;
+  top: 6px;
   left: 50%;
   transform: translateX(-50%);
-  box-shadow: inset -2px -2px 5px rgba(0,0,0,0.35), 0 2px 5px rgba(0,0,0,0.4);
+  z-index: 7;
+  background:
+    radial-gradient(circle at 34% 30%, #ff8a8a 0 2px, transparent 3px),
+    radial-gradient(circle at 60% 62%, #7c0000, #b40000 55%, #d21f1f 100%);
+  box-shadow:
+    inset -2px -2px 4px rgba(0, 0, 0, 0.4),
+    0 3px 5px rgba(0, 0, 0, 0.45);
+}
+
+.note:nth-child(3n) .pin {
+  background:
+    radial-gradient(circle at 34% 30%, #9fd8ff 0 2px, transparent 3px),
+    radial-gradient(circle at 60% 62%, #10446e, #1f6fb0 55%, #3f95d6 100%);
+}
+
+.note:nth-child(3n + 2) .pin {
+  background:
+    radial-gradient(circle at 34% 30%, #ffe08a 0 2px, transparent 3px),
+    radial-gradient(circle at 60% 62%, #7a5600, #b98700 55%, #d8a41f 100%);
 }
 
 .typeBadge {
@@ -161,6 +204,7 @@ body,
 }
 
 .type-url { background: #2575c4; }
+.type-link { background: #2575c4; }
 .type-img { background: #6b4bb8; }
 .type-pdf { background: #b52b2b; }
 .type-xls { background: #237a42; }
@@ -278,6 +322,40 @@ body,
   background:
     linear-gradient(135deg, transparent 0 45%, rgba(0,0,0,0.45) 45% 55%, transparent 55%),
     linear-gradient(135deg, transparent 0 65%, rgba(0,0,0,0.45) 65% 75%, transparent 75%);
+}
+
+/* "drag out" grip — pull the real file to Desktop/Explorer. Shows on card hover. */
+.dragOutGrip {
+  position: absolute;
+  left: 8px;
+  bottom: 6px;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 7px;
+  border-radius: 7px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.6);
+  cursor: grab;
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease;
+}
+
+.liveArtifact:hover .dragOutGrip {
+  opacity: 0.92;
+}
+
+.dragOutGrip:hover {
+  background: #1c6fbf;
+  opacity: 1;
+}
+
+.dragOutGrip:active {
+  cursor: grabbing;
 }
 
 .resizeHandle:hover {

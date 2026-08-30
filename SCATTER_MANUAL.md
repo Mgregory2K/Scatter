@@ -25,6 +25,34 @@
 > - **`NOT TESTED`** — not provable either way without the interactive GUI test matrix; code may imply a behavior but it is unconfirmed.
 > - **`FUTURE / ROADMAP`** — appears in planning docs or the original vision; not built.
 
+---
+
+### 2026-08-30 (later) — drag-out + taskbar + corkboard implementation pass
+
+A one-pass implementation followed the baseline. **New commit(s) on `main` after
+`75edf08`.** Summary (details fold into the numbered sections below):
+
+| Change | State | Evidence |
+|---|---|---|
+| **Real drag-OUT of files** via `tauri-plugin-drag` 2.1.1 — a "⇱ drag out" grip appears on file/image cards (on hover); dragging it starts a native OS file drag (`mode: copy`) carrying the real `artifacts\` file. | Implemented, compiles, wired (the `drag_preview_icon` IPC round-trips and writes `drag-preview.png` to app data). **The actual mouse-drag deposit into Explorer/Desktop was not verified by the audit** (no GUI automation available) — needs a hands-on check. | `VERIFIED CURRENT` (build/boot/IPC) · `NOT TESTED` (drop deposit) |
+| Old fake drag-out (`setData("text/plain", path)`) removed. | Done | `SOURCE-CONFIRMED` |
+| `reveal_artifact_path` Rust command (reveal a file in Explorer, selected). | Added, compiles; not yet surfaced in the UI. | `SOURCE-CONFIRMED` |
+| **Windows system tray** icon + right-click menu: "Show Scatter", live "On the Board" list (≤10 current cards), "Quit Scatter". Left-click surfaces the window. Clicking a board item surfaces Scatter and opens that item with normal board logic. Frontend pushes the item list via `update_tray` whenever the card set changes. | Implemented; compiles; app boots with the tray setup running (no panic). **Tray visuals / clicks not GUI-verified.** This is the sanctioned fallback for the "taskbar right-click board contents" goal — a true Windows **Jump List** was **not** attempted (COM `ICustomDestinationList` rabbit hole, explicitly out of scope per the mission). | `VERIFIED CURRENT` (build/boot) · `NOT TESTED` (interaction) |
+| **Taskbar hover-to-surface**: relies on native Windows behavior (Scatter has normal taskbar presence, no `skipTaskbar`); added a `dragenter → setFocus()` nudge so a drop after taskbar-hover lands cleanly. | Implemented. Native behavior not GUI-verified. | `SOURCE-CONFIRMED` · `NOT TESTED` |
+| **Corkboard visual pass** (CSS only): procedural layered-gradient cork texture + soft vignette that `cover`s any window size/aspect (no fixed image — the referenced image file was not present on disk), inset wooden frame, deeper card shadows, 3-colour pushpins, hover-reveal drag grip. | Implemented; builds. Appearance not screenshot-verified. | `VERIFIED CURRENT` (build) · `NOT TESTED` (look) |
+| **Always-on-top now re-applied on launch** (was P2-c). | Fixed. | `SOURCE-CONFIRMED` |
+| **`.type-link` CSS class added** so link badges are coloured (was a P3 nit). | Fixed. | `SOURCE-CONFIRMED` |
+
+New deps: `tauri-plugin-drag` 2.1.1 (Rust), `@crabnebula/tauri-plugin-drag` 2.1.0 (JS),
+`tauri` `tray-icon` feature. Builds verified: `npm run build` ✅, `cargo build` ✅,
+`npm run tauri dev` boots to a stable "Scatter" window with no errors/panics.
+`npm run tauri build` (installer) still not run.
+
+Sections 7, 10, 13 below are updated for this pass; sections 1–6, 8, 9, 11 are unchanged
+from the baseline audit.
+
+---
+
 ## 1. Canonical commit & repo state — `VERIFIED CURRENT`
 
 - Authoritative working copy: `C:\Projects\Scatter\current\`
@@ -119,15 +147,23 @@ Two separate on-disk locations (this matters for any backup):
 | `<img>` dragged from a web page / "copy image" | Image card referencing the **remote URL** (not downloaded). | `SOURCE-CONFIRMED` |
 | Overall character | Works, but "does NOT function as a rich file-management workflow"; treat every result as a reference to the underlying source. | `USER-VERIFIED` |
 
-## 7. Drag-OUT behavior — **does not work**
+## 7. Drag-OUT behavior — implemented 2026-08-30, deposit not yet GUI-verified
 
-- **You cannot drag a card out of Scatter to the Windows desktop, an Explorer folder,
-  Gmail / Outlook, Teams, or a browser upload field.** `USER-VERIFIED`
-- In source: only `type === "file"` cards set `draggable`; their `onDragStart` only puts the
-  stored **path string** into `text/plain`. No file payload, no `DownloadURL`, no native drag.
-  Images, notes, and links are not draggable out at all. `SOURCE-CONFIRMED`
-- The file-card hint "Drag out or double-click to open" is therefore **misleading** — "drag out" does nothing useful.
-- **Do not describe outbound drag as working anywhere.**
+- **Baseline (`75edf08`) state:** did not work — only a `text/plain` path string, no file payload. `USER-VERIFIED`
+- **Now:** file and imported-image cards show a **"⇱ drag out" grip** on hover (bottom-left).
+  Dragging that grip calls `tauri-plugin-drag`'s `startDrag({ item: [<real artifacts\ path>],
+  icon, mode: "copy" })`, which runs a **native OS drag** carrying the actual file. The source
+  file in `artifacts\` is left in place (copy semantics). Note/link cards are still not
+  draggable out (intentional). `SOURCE-CONFIRMED`
+- **Verified:** frontend + Rust compile; app boots; the `drag_preview_icon` command
+  round-trips and writes `drag-preview.png` to app data (so the JS↔Rust path is live).
+  `VERIFIED CURRENT`
+- **Not verified:** that Windows Explorer / the Desktop / a mail compose / a browser upload
+  field actually receive the file on drop. This needs a hands-on mouse test — the audit has
+  no GUI automation. `tauri-plugin-drag` is the standard, supported mechanism for this and is
+  used exactly as documented, so the expectation is that it works; confirm before relying on it.
+  `NOT TESTED`
+- The file-card hint "Drag out or double-click to open" is now accurate.
 
 ## 8. Trash behavior — `SOURCE-CONFIRMED`
 
@@ -155,22 +191,27 @@ Two separate on-disk locations (this matters for any backup):
 | Pin persistence | None — not saved, never restored on launch. | `SOURCE-CONFIRMED` |
 | "Can't accidentally minimize / lose it" | **Not implemented.** No `skipTaskbar`, no minimize suppression, no monitor targeting. Win+D / taskbar behaviour `NOT TESTED`, but nothing in code prevents it. | `SOURCE-CONFIRMED` (absence) |
 | Multi-monitor | No monitor selection or placement memory. | `SOURCE-CONFIRMED` |
-| Always-on-top (⬇️/⬆️ toggle) | `appWindow.setAlwaysOnTop()`. Flag persists; **not re-applied on launch** (§4). | `SOURCE-CONFIRMED` |
+| Always-on-top (⬇️/⬆️ toggle) | `appWindow.setAlwaysOnTop()`. Flag persists **and is now re-applied to the window on launch** (fixed 2026-08-30). | `SOURCE-CONFIRMED` |
+| System tray (added 2026-08-30) | Tray icon: left-click surfaces the window; right-click menu = "Show Scatter" / live "On the Board" list (≤10 cards) / "Quit Scatter". Board-item click surfaces Scatter + opens the item. Closing the window still exits the app (tray is an extra surface, not a hide target). | `SOURCE-CONFIRMED` build/boot; interaction `NOT TESTED` |
+| Taskbar hover-to-surface | Native Windows behaviour (normal taskbar presence, no `skipTaskbar`); a `dragenter → setFocus()` nudge was added so a post-hover drop lands cleanly. | `SOURCE-CONFIRMED`; native behaviour `NOT TESTED` |
 | Lock (🔓/🔒, Ctrl+Alt+B) | Gates card drag, resize, note-editor open, opening files/links/images, paste-import, drop-import; disables every toolbar button except the lock toggle; shows a "LOCKED" watermark. Persists and is honoured on reload. | `SOURCE-CONFIRMED` |
 | Keyboard shortcuts | `Ctrl+Alt+S` (pin), `Ctrl+Alt+B` (lock), `Esc` (unpin). Registered as DOM `keydown` listeners on `window`. | `SOURCE-CONFIRMED` |
 | Global shortcuts | **None.** No `tauri-plugin-global-shortcut` (absent from `Cargo.toml`). Shortcuts fire only when the Scatter window has focus. **Do not call them "global".** | `SOURCE-CONFIRMED` |
 
 ## 11. Current architecture summary
 
-- **Shell:** Tauri 2.11.1 (Rust core + Windows WebView2). Single window, 1200×800,
-  `dragDropEnabled: false` (deliberate — lets the HTML layer handle drops), `csp: null`,
-  identifier `com.micha.scatter`, `version 0.1.0`.
+- **Shell:** Tauri 2.11.1 (Rust core + Windows WebView2), `tray-icon` feature. Single window,
+  1200×800, `dragDropEnabled: false` (deliberate — lets the HTML layer handle drops),
+  `csp: null`, identifier `com.micha.scatter`, `version 0.1.0`. A system tray icon is
+  registered at startup.
 - **Frontend:** React 19 + TypeScript 5.8, built by Vite 7. **All application logic is in
-  `src/App.tsx` (~1,120 lines); all styling in `src/App.css` (~750 lines).**
-- **Rust backend:** `src-tauri/src/lib.rs` — two commands only:
-  `import_artifact(fileName, bytes)` (write to `artifacts\<nanos-id>\`, return metadata) and
-  `open_artifact_path(path)` (shell `explorer.exe` / `open` / `xdg-open`). Plugins initialised:
-  `opener`, `fs` (`fs` is unused from the frontend).
+  `src/App.tsx` (~1,230 lines); all styling in `src/App.css` (~800 lines).**
+- **Rust backend:** `src-tauri/src/lib.rs` — commands: `import_artifact`, `open_artifact_path`,
+  `reveal_artifact_path` (Explorer "/select"), `drag_preview_icon` (writes/returns a small
+  PNG for the drag cursor), `update_tray` (rebuild the tray "On the Board" menu). Plugins
+  initialised: `opener`, `fs` (unused from JS), **`drag`** (`tauri-plugin-drag` — native
+  drag-out). Tray menu events + left-click handled in the `setup` closure; board-item clicks
+  emit `tray-open-item` to the frontend.
 - **State / persistence:** three React arrays (`objects`, `trash`, `junk`) + a settings object,
   mirrored to WebView2 `localStorage`. Files on disk under Roaming `%APPDATA%`; board state under
   `%LOCALAPPDATA%\…\EBWebView`. No database. No network calls originate from Scatter itself
@@ -226,11 +267,12 @@ Junk/Trash → remove — functions (`USER-VERIFIED` "basically works").
 
 **P2 — major friction**
 - **P2-a — Production build was broken by one dead line** (`title:` in a `style` object,
-  `src/App.tsx:1078`); `npm run tauri build` could not succeed at `7de18af`. **Fixed in this commit.** `VERIFIED CURRENT`
-- **P2-b — Nothing comes back out.** No outbound drag, no "reveal in folder", no "save a copy",
-  no export. The only exits from Scatter are "open it where it already is" or "delete the card".
-  `USER-VERIFIED` + `SOURCE-CONFIRMED` — *tracked as FUTURE, not scheduled; it is out of scope for the reference-board framing.*
-- **P2-c — Always-on-top lies after a restart.** Flag shows enabled; window isn't actually on top until re-toggled. `SOURCE-CONFIRMED`
+  `src/App.tsx:1078`); `npm run tauri build` could not succeed at `7de18af`. **FIXED** in `75edf08`. `VERIFIED CURRENT`
+- **P2-b — Nothing comes back out.** ~~No outbound drag, no "reveal in folder", no export.~~
+  **Addressed 2026-08-30:** native drag-out via a "⇱ drag out" grip on file/image cards
+  (`tauri-plugin-drag`), plus a `reveal_artifact_path` command. Drag-out is implemented and
+  compiles but the **drop deposit into Explorer/Desktop is not yet GUI-verified** — see §7.
+- **P2-c — ~~Always-on-top lies after a restart.~~** **FIXED 2026-08-30** — re-applied on launch. `SOURCE-CONFIRMED`
 - **P2-d — "Pinned" is just fullscreen.** Does not prevent minimize / taskbar / monitor loss, which was a core promise of the concept. `SOURCE-CONFIRMED` (absence); taskbar interaction `NOT TESTED`
 - **P2-e — Shortcuts require window focus.** Not global; you must click Scatter first. `SOURCE-CONFIRMED`
 - **P2-f — Thin preview.** Non-image artifacts are an icon only; no PDF / office / first-page preview. `USER-VERIFIED` + `SOURCE-CONFIRMED`
@@ -241,7 +283,7 @@ Junk/Trash → remove — functions (`USER-VERIFIED` "basically works").
 - Version drift: `0.1.0` in `package.json` / `Cargo.toml` / `tauri.conf.json` vs. "v0.13" everywhere else.
 - Package/crate name `scatter-react`.
 - Root `README.md` is the Tauri template, not a Scatter readme; no `LICENSE` file despite "MIT".
-- `.type-link` vs `.type-url` CSS class mismatch → link badges render with the default chip colour.
+- ~~`.type-link` vs `.type-url` CSS class mismatch~~ — **FIXED 2026-08-30** (`.type-link` added).
 - Dead CSS: `.junkDrawerWindow` / `.junkDropMessage` / `.junkStatus` (separate-window Junk UI, unused). Unused `src/styles.css` and `src/assets/*.svg`.
 - `dragleave` on `window` + `onMouseLeave` on `.board` can flicker the cabinet highlight and can drop a card "mid-air" if the cursor leaves the window during a fast drag. `SOURCE-CONFIRMED`; user impact `NOT TESTED`
 - `npm audit`: 2 low / 3 high (dev-dependency chain).
@@ -249,15 +291,17 @@ Junk/Trash → remove — functions (`USER-VERIFIED` "basically works").
 - `colorCursor` is a module global; sequential colour order resets on reload.
 
 **FUTURE IDEA — capabilities, explicitly NOT defects and NOT scheduled here**
-- Real outbound drag (`tauri-plugin-drag` or a native drag command) for files and images.
+- ~~Real outbound drag for files and images~~ — **done 2026-08-30** (verify the drop deposit).
+- Wire `reveal_artifact_path` into the UI (context menu / file-card action).
 - Local board **export / import** (`board.json` + a copy of `artifacts\`) — the no-cloud answer to backup.
 - Rolling autosave snapshots of board state.
 - `delete_artifact` command wired to Empty Trash / Junk delete, plus a storage-usage view.
 - "Really pinned" mode: `skipTaskbar`, suppress minimize, target/remember a monitor; optional true global shortcut.
 - PDF first-page thumbnails; rich link previews (title / favicon / OG image).
 - Multiple boards / "cognitive-state modes".
-- Right-click context menu (Open / Reveal in folder / Copy path / Duplicate / Move to Junk / Delete).
+- Fuller right-click context menu on cards (Copy path / Duplicate / Move to Junk / Delete) — tray "On the Board" list covers part of this now.
 - Ambient decay (stale notes fade); board-as-wallpaper / click-through layer.
+- True Windows **Jump List** (vs. the current tray menu) — only if it stops being a COM rabbit hole.
 
 ## 14. Recommended next release — **v0.13.1, "verified baseline hardening"**
 
@@ -342,9 +386,16 @@ Multiple files dropped at once are fanned out diagonally so they don't stack exa
   - Link → opens the URL in your default browser.
   - Image → opens a large in-app preview overlay.
   - File → opens the file with your operating system's default app.
+- **Pull a file back out** — hover a file or imported-image card, then drag the small
+  **"⇱ drag out"** grip (bottom-left of the card) onto your Desktop or into a folder.
+  Windows receives the real file (a copy — Scatter keeps its own). *(Added 2026-08-30;
+  see WHERE WE ARE TODAY §7 for verification status.)*
 - **Delete** — drag the card onto the **trash can** (bottom-right). Recoverable.
 - **Stash** — drag the card onto the **Junk Drawer** cabinet (upper-right). Not deleted,
   just out of sight.
+- **System tray** — right-click Scatter's tray icon for "Show Scatter", a short list of
+  what's currently **On the Board** (click an item to jump to it), and "Quit Scatter".
+  Left-click the tray icon to surface the window.
 
 ### 2.3 The note editor
 
@@ -458,10 +509,8 @@ Trash/Junk lists.
 
 ### 2.10 Known limitations (as of v0.13)
 
-- **Dragging a card *out* of Scatter to the desktop / Gmail / Teams does not actually
-  produce a file.** Only file cards are draggable, and the drag currently carries the file
-  *path as text*, not the file itself. This is the single biggest gap versus the plan (see
-  Part 5).
+- **Drag-OUT** is implemented (2026-08-30, via the "⇱ drag out" grip) but the drop into
+  Explorer/Desktop has not been GUI-verified yet — see WHERE WE ARE TODAY §7.
 - No sync, no multi-device, by design.
 - No search — navigation is purely visual.
 - No tags — color is the only classification.
@@ -482,27 +531,27 @@ Trash/Junk lists.
 | Desktop shell | **Tauri 2** (Rust core, system webview — WebView2 on Windows) |
 | Frontend | **React 19** + **TypeScript ~5.8** |
 | Bundler / dev server | **Vite 7** on fixed port **1420** |
-| Rust plugins | `tauri-plugin-opener`, `tauri-plugin-fs` |
-| JS packages | `@tauri-apps/api`, `@tauri-apps/plugin-opener`, `@tauri-apps/plugin-fs` |
+| Rust plugins | `tauri-plugin-opener`, `tauri-plugin-fs`, `tauri-plugin-drag` (+ `tauri` `tray-icon` feature) |
+| JS packages | `@tauri-apps/api`, `@tauri-apps/plugin-opener`, `@tauri-apps/plugin-fs`, `@crabnebula/tauri-plugin-drag` |
 | Persistence | OS filesystem (imported files) + webview `localStorage` (board state) |
 | Database | none |
 | Network | none |
 
-### 3.2 Repository layout — accurate as of commit `7de18af` (+ this baseline commit)
+### 3.2 Repository layout — accurate as of the 2026-08-30 baseline + implementation-pass commits
 
 Every tracked file in `C:\Projects\Scatter\current\` (the only authoritative working copy):
 
 ```
 current/
 ├── src/
-│   ├── App.tsx              ← ENTIRE frontend: state, logic, UI (~1,120 lines)
-│   ├── App.css              ← ENTIRE stylesheet (~750 lines)
+│   ├── App.tsx              ← ENTIRE frontend: state, logic, UI (~1,230 lines)
+│   ├── App.css              ← ENTIRE stylesheet (~800 lines)
 │   ├── main.tsx             ← React root (StrictMode → <App/>)
 │   ├── styles.css           ← leftover Vite-template CSS, not imported anywhere (dead)
 │   ├── vite-env.d.ts        ← Vite type reference
 │   └── assets/              ← react.svg, tauri.svg, typescript.svg, vite.svg — leftover, unused
 ├── src-tauri/
-│   ├── src/lib.rs           ← Rust commands: import_artifact, open_artifact_path
+│   ├── src/lib.rs           ← Rust: import/open/reveal artifact, drag_preview_icon, update_tray, tray setup
 │   ├── src/main.rs          ← entry point → scatter_react_lib::run()
 │   ├── Cargo.toml           ← package "scatter-react" 0.1.0; lib name scatter_react_lib
 │   ├── Cargo.lock

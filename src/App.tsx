@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { startDrag } from "@crabnebula/tauri-plugin-drag";
 import "./App.css";
 
 type ArtifactInfo = {
@@ -137,6 +139,30 @@ const fileKindLabel = (item: BoardObject) => {
 const storedStatus = (item: BoardObject) =>
   item.artifact?.storedPath || item.path ? "Stored in Scatter" : "External source";
 
+// Native drag-out: hand the real file to Windows (Desktop / Explorer / mail / upload
+// fields) via tauri-plugin-drag, not a path string. Requires a real image path for the
+// drag cursor preview; drag_preview_icon writes a tiny bundled PNG to app data once.
+let cachedDragIcon = "";
+
+const canDragOut = (item: BoardObject) =>
+  Boolean((item.type === "file" || item.type === "image") && (item.artifact?.storedPath || item.path));
+
+async function startFileDragOut(item: BoardObject) {
+  const path = item.artifact?.storedPath || item.path;
+  if (!path) return;
+
+  try {
+    let icon = path;
+    if (item.type !== "image") {
+      if (!cachedDragIcon) cachedDragIcon = await invoke<string>("drag_preview_icon");
+      icon = cachedDragIcon;
+    }
+    await startDrag({ item: [path], icon, mode: "copy" });
+  } catch (err) {
+    console.error("Scatter drag-out failed:", err);
+  }
+}
+
 function App() {
   const [objects, setObjects] = useState<BoardObject[]>([]);
   const [trash, setTrash] = useState<BoardObject[]>([]);
@@ -161,6 +187,12 @@ function App() {
 
   const trashRef = useRef<HTMLDivElement | null>(null);
   const junkRef = useRef<HTMLDivElement | null>(null);
+  const objectsRef = useRef<BoardObject[]>([]);
+  const openArtifactRef = useRef<(item: BoardObject) => void>(() => {});
+
+  useEffect(() => {
+    objectsRef.current = objects;
+  }, [objects]);
 
   useEffect(() => {
     const savedBoard = localStorage.getItem(BOARD_KEY);
@@ -178,6 +210,11 @@ function App() {
       setIsLocked(Boolean(settings.isLocked));
       setIsAlwaysOnTop(Boolean(settings.isAlwaysOnTop));
       setRandomizeColors(Boolean(settings.randomizeColors)); // NEW
+
+      // Re-apply always-on-top to the actual window on launch (state alone didn't).
+      if (settings.isAlwaysOnTop) {
+        void appWindow.setAlwaysOnTop(true);
+      }
     }
   }, []);
 
@@ -199,6 +236,35 @@ function App() {
       JSON.stringify({ isLocked, isAlwaysOnTop, randomizeColors }) // NEW
     );
   }, [isLocked, isAlwaysOnTop, randomizeColors]); // NEW
+
+  // Keep the Windows tray menu ("On the Board" list) in sync with the board.
+  // Signature = ids + titles only, so dragging a card around doesn't rebuild it.
+  const traySignature = objects.map((n) => `${n.id}:${n.title}`).join("|");
+  useEffect(() => {
+    const items = objectsRef.current
+      .slice(0, 10)
+      .map((n) => ({ id: n.id, title: n.title || n.type }));
+    void invoke("update_tray", { items }).catch(() => {});
+  }, [traySignature]);
+
+  // Tray "On the Board" item click -> open that artifact with normal board logic.
+  useEffect(() => {
+    const unlisten = listen<string>("tray-open-item", (event) => {
+      const item = objectsRef.current.find((n) => n.id === event.payload);
+      if (item) openArtifactRef.current(item);
+    });
+
+    // Warm the drag-out preview icon so the first drag has no lag.
+    invoke<string>("drag_preview_icon")
+      .then((p) => {
+        cachedDragIcon = p;
+      })
+      .catch(() => {});
+
+    return () => {
+      void unlisten.then((off) => off());
+    };
+  }, []);
 
   const showStatus = (message: string) => {
     setStatusMessage(message);
@@ -491,6 +557,10 @@ function App() {
     }
   };
 
+  openArtifactRef.current = (item: BoardObject) => {
+    void openArtifact(item);
+  };
+
   const artifactBadge = (item: BoardObject) => {
     if (item.type === "note") return "NOTE";
     if (item.type === "link") return "LINK";
@@ -633,7 +703,23 @@ function App() {
       }
     };
 
+    // Taskbar-drop workflow: when a drag from Explorer enters the window (e.g. after
+    // Windows raised us on taskbar hover), pull the window fully to the front so the
+    // drop lands cleanly. Runs at most once per drag.
+    let focusedForDrag = false;
+    const handleDragEnter = () => {
+      if (!focusedForDrag) {
+        focusedForDrag = true;
+        void appWindow.setFocus();
+      }
+    };
+    const resetDragFocus = () => {
+      focusedForDrag = false;
+    };
+
     window.addEventListener("drop", handleDrop);
+    window.addEventListener("dragenter", handleDragEnter);
+    window.addEventListener("drop", resetDragFocus);
     window.addEventListener("dragover", (e) => {
       e.preventDefault();
       setJunkHot(isOverJunk(e.clientX, e.clientY));
@@ -642,6 +728,8 @@ function App() {
 
     return () => {
       window.removeEventListener("drop", handleDrop);
+      window.removeEventListener("dragenter", handleDragEnter);
+      window.removeEventListener("drop", resetDragFocus);
     };
   }, [isLocked, randomizeColors]); // NEW: add randomizeColors
 
@@ -835,15 +923,6 @@ function App() {
           }}
           onMouseDown={(e) => startDrag(e, item)}
           onDoubleClick={() => openArtifact(item)}
-          draggable={!isLocked && item.type === "file"} // NEW: Make files draggable
-          onDragStart={(e) => {
-            // NEW: Handle drag-off for files
-            if (item.artifact?.storedPath) {
-              e.dataTransfer.effectAllowed = "copy";
-              // Set drag image and data
-              e.dataTransfer.setData("text/plain", item.artifact.storedPath);
-            }
-          }}
         >
           <div className="pin" />
 
@@ -878,6 +957,21 @@ function App() {
             </div>
           ) : (
             <p>{item.body || item.path || "Double-click to open."}</p>
+          )}
+
+          {!isLocked && canDragOut(item) && (
+            <div
+              className="dragOutGrip"
+              title="Drag to your Desktop or a folder to pull the file out"
+              draggable
+              onMouseDown={(e) => e.stopPropagation()}
+              onDragStart={(e) => {
+                e.preventDefault();
+                void startFileDragOut(item);
+              }}
+            >
+              <span>⇱ drag out</span>
+            </div>
           )}
 
           {!isLocked && (

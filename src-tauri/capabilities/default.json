@@ -10,6 +10,9 @@
     "core:window:allow-set-always-on-top",
     "core:window:allow-set-decorations",
     "core:window:allow-set-resizable",
+    "core:window:allow-set-focus",
+    "core:window:allow-show",
+    "core:window:allow-unminimize",
 
     "opener:default",
     "opener:allow-open-path",
@@ -20,6 +23,8 @@
     "fs:allow-appdata-read-recursive",
     "fs:allow-appdata-write-recursive",
 
-    "fs:scope-appdata-recursive"
+    "fs:scope-appdata-recursive",
+
+    "drag:default"
   ]
 }
