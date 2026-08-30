@@ -189,6 +189,8 @@ function App() {
   const junkRef = useRef<HTMLDivElement | null>(null);
   const objectsRef = useRef<BoardObject[]>([]);
   const openArtifactRef = useRef<(item: BoardObject) => void>(() => {});
+  const dragStartRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const dragEndedRef = useRef(false);
 
   useEffect(() => {
     objectsRef.current = objects;
@@ -512,17 +514,27 @@ function App() {
     setJunkOpen(true);
   };
 
-  const isOverTrash = (x: number, y: number) => {
-    const rect = trashRef.current?.getBoundingClientRect();
-    if (!rect) return false;
-    return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+  // Trash / Junk hit-testing is purely POINTER-driven and uses a forgiving invisible
+  // zone that is larger than the visible target and reaches past the screen corner,
+  // so overshooting the drag still lands. Card geometry / drag origin never matter.
+  const overPaddedRect = (
+    ref: React.RefObject<HTMLDivElement | null>,
+    x: number,
+    y: number,
+    pad: number
+  ) => {
+    const r = ref.current?.getBoundingClientRect();
+    if (!r) return false;
+    return (
+      x >= r.left - pad &&
+      x <= r.right + pad &&
+      y >= r.top - pad &&
+      y <= r.bottom + pad
+    );
   };
 
-  const isOverJunk = (x: number, y: number) => {
-    const rect = junkRef.current?.getBoundingClientRect();
-    if (!rect) return false;
-    return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
-  };
+  const isOverTrash = (x: number, y: number) => overPaddedRect(trashRef, x, y, 85);
+  const isOverJunk = (x: number, y: number) => overPaddedRect(junkRef, x, y, 55);
 
   const openArtifact = async (item: BoardObject) => {
     bringToFront(item.id);
@@ -750,10 +762,16 @@ function App() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isPinned]);
 
-  const startDrag = (e: React.MouseEvent<HTMLDivElement>, item: BoardObject) => {
+  const startDrag = (e: React.PointerEvent<HTMLDivElement>, item: BoardObject) => {
     if (isLocked) return;
+    if (e.button !== 0) return; // left button only
 
-    e.preventDefault();
+    // No pointer capture and no preventDefault: `.board` fills the window so
+    // pointermove/up bubble to it normally while the pointer is inside, and
+    // dblclick-to-open keeps working. Leaving the window is handled by
+    // onPointerLeave on the board (drag-out handoff / anti-strand).
+    dragStartRef.current = { x: e.clientX, y: e.clientY };
+    dragEndedRef.current = false;
     bringToFront(item.id);
     setDragId(item.id);
     setDragOffset({
@@ -762,10 +780,10 @@ function App() {
     });
   };
 
-  const startResize = (e: React.MouseEvent<HTMLDivElement>, item: BoardObject) => {
+  const startResize = (e: React.PointerEvent<HTMLDivElement>, item: BoardObject) => {
     if (isLocked) return;
+    if (e.button !== 0) return;
 
-    e.preventDefault();
     e.stopPropagation();
     bringToFront(item.id);
     setResizeId(item.id);
@@ -777,7 +795,60 @@ function App() {
     });
   };
 
-  const onMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+  // Keep a dragged card at least partly on screen so it can never be stranded.
+  const clampOnBoard = (id: string) => {
+    setObjects((prev) =>
+      prev.map((n) => {
+        if (n.id !== id) return n;
+        const w = n.w ?? 220;
+        return {
+          ...n,
+          x: Math.min(Math.max(n.x, 60 - w), window.innerWidth - 60),
+          y: Math.min(Math.max(n.y, 0), window.innerHeight - 44),
+        };
+      })
+    );
+  };
+
+  // Pointer left the Scatter window mid-drag.
+  //  - over the (padded) Trash / Junk zone  -> trash / stash it
+  //  - real-file card, dragged away & off    -> hand off to a native OS file drag ("take it")
+  //  - anything else                         -> end the drag, clamp the card back on-board
+  const onBoardPointerLeave = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (resizeId) {
+      setResizeId(null);
+    }
+    if (!dragId || dragEndedRef.current) return;
+
+    const draggedId = dragId;
+    const lp = { x: e.clientX, y: e.clientY };
+    const item = objectsRef.current.find((n) => n.id === draggedId);
+    const movedEnough =
+      Math.abs(lp.x - dragStartRef.current.x) +
+        Math.abs(lp.y - dragStartRef.current.y) >
+      20;
+
+    dragEndedRef.current = true;
+    setDragId(null);
+    setTrashHot(false);
+    setJunkHot(false);
+
+    if (isOverTrash(lp.x, lp.y)) {
+      moveToTrash(draggedId);
+      return;
+    }
+    if (isOverJunk(lp.x, lp.y)) {
+      moveToJunk(draggedId);
+      return;
+    }
+
+    clampOnBoard(draggedId);
+    if (item && canDragOut(item) && movedEnough) {
+      void startFileDragOut(item);
+    }
+  };
+
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (dragId) {
       setTrashHot(isOverTrash(e.clientX, e.clientY));
       setJunkHot(isOverJunk(e.clientX, e.clientY));
@@ -823,15 +894,18 @@ function App() {
     );
   };
 
-  const stopMouse = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (dragId) {
+  const stopPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragId && !dragEndedRef.current) {
       if (isOverTrash(e.clientX, e.clientY)) {
         moveToTrash(dragId);
       } else if (isOverJunk(e.clientX, e.clientY)) {
         moveToJunk(dragId);
+      } else {
+        clampOnBoard(dragId);
       }
     }
 
+    dragEndedRef.current = false;
     setDragId(null);
     setResizeId(null);
     setTrashHot(false);
@@ -859,14 +933,10 @@ function App() {
   return (
     <div
       className={`board ${isLocked ? "locked" : ""}`}
-      onMouseMove={onMouseMove}
-      onMouseUp={stopMouse}
-      onMouseLeave={() => {
-        setDragId(null);
-        setResizeId(null);
-        setTrashHot(false);
-        setJunkHot(false);
-      }}
+      onPointerMove={onPointerMove}
+      onPointerUp={stopPointer}
+      onPointerCancel={stopPointer}
+      onPointerLeave={onBoardPointerLeave}
     >
       <div className="toolbar">
         <button onClick={addNote} disabled={isLocked}>
@@ -921,7 +991,7 @@ function App() {
                 ? "white"
                 : "#e8f4ff",
           }}
-          onMouseDown={(e) => startDrag(e, item)}
+          onPointerDown={(e) => startDrag(e, item)}
           onDoubleClick={() => openArtifact(item)}
         >
           <div className="pin" />
@@ -934,7 +1004,12 @@ function App() {
 
           {item.type === "image" && item.image ? (
             <>
-              <img src={item.image} className="boardImage" alt={item.title} />
+              <img
+                src={item.image}
+                className="boardImage"
+                alt={item.title}
+                draggable={false}
+              />
               {item.artifact && (
                 <div className="storedPill">Stored in Scatter</div>
               )}
@@ -962,22 +1037,23 @@ function App() {
           {!isLocked && canDragOut(item) && (
             <div
               className="dragOutGrip"
-              title="Drag to your Desktop or a folder to pull the file out"
+              title="Or just drag this card off the Scatter window onto your Desktop / a folder"
               draggable
+              onPointerDown={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
               onDragStart={(e) => {
                 e.preventDefault();
                 void startFileDragOut(item);
               }}
             >
-              <span>⇱ drag out</span>
+              <span>⇱ off the board</span>
             </div>
           )}
 
           {!isLocked && (
             <div
               className="resizeHandle"
-              onMouseDown={(e) => startResize(e, item)}
+              onPointerDown={(e) => startResize(e, item)}
             />
           )}
         </div>

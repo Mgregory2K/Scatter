@@ -324,7 +324,8 @@ body,
     linear-gradient(135deg, transparent 0 65%, rgba(0,0,0,0.45) 65% 75%, transparent 75%);
 }
 
-/* "drag out" grip — pull the real file to Desktop/Explorer. Shows on card hover. */
+/* Fallback "off the board" grip. The primary gesture is now: just drag the card
+   itself off the Scatter window. Kept small and quiet; appears on card hover. */
 .dragOutGrip {
   position: absolute;
   left: 8px;
@@ -333,20 +334,20 @@ body,
   display: flex;
   align-items: center;
   gap: 3px;
-  padding: 3px 7px;
+  padding: 2px 6px;
   border-radius: 7px;
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 800;
-  letter-spacing: 0.3px;
+  letter-spacing: 0.2px;
   color: #fff;
-  background: rgba(0, 0, 0, 0.6);
+  background: rgba(0, 0, 0, 0.5);
   cursor: grab;
   opacity: 0;
   transition: opacity 0.12s ease, background 0.12s ease;
 }
 
 .liveArtifact:hover .dragOutGrip {
-  opacity: 0.92;
+  opacity: 0.55;
 }
 
 .dragOutGrip:hover {
@@ -379,8 +380,16 @@ body,
 }
 
 .trashHot {
-  transform: scale(1.18);
+  transform: scale(1.28);
   opacity: 1;
+  filter: drop-shadow(0 0 10px rgba(255, 90, 70, 0.95))
+    drop-shadow(0 0 22px rgba(255, 120, 60, 0.55));
+}
+
+.trashHot .trashLid,
+.trashHot .trashCan {
+  border-color: #b40000;
+  background: #ffe2dc;
 }
 
 .trashLid {

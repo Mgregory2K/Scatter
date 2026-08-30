@@ -49,7 +49,28 @@ New deps: `tauri-plugin-drag` 2.1.1 (Rust), `@crabnebula/tauri-plugin-drag` 2.1.
 `npm run tauri build` (installer) still not run.
 
 Sections 7, 10, 13 below are updated for this pass; sections 1–6, 8, 9, 11 are unchanged
-from the baseline audit.
+from the baseline audit. (The next addendum updates §7, §8 and §9 further.)
+
+---
+
+### 2026-08-30 (later still) — UX fix pass: natural drag-out + pointer-driven trash
+
+Follows the two verified human test findings ("drag-out only works from the grip";
+"large cards can't be trashed — they hit the board edge before the cursor reaches the
+can"). **New commit on `main` after the implementation pass.**
+
+| Change | State | Evidence |
+|---|---|---|
+| **Trash / Junk are now pointer-only with a forgiving invisible zone.** `isOverTrash` / `isOverJunk` test the cursor against the visible target's rect inflated by **85 px** (trash) / **55 px** (junk), which also reaches past the screen corner. Card bounds, drag origin, and card size are never consulted. The visible can/cabinet are unchanged. | Implemented, builds. | `SOURCE-CONFIRMED` · `NOT TESTED` (mouse) |
+| **`onMouseLeave`-cancels-the-drag removed.** That handler used to null the drag the instant the pointer grazed the window edge, stranding the card. Board drag now uses **pointer events**; leaving the window is handled deliberately (below). | Implemented. | `SOURCE-CONFIRMED` |
+| **Anti-strand clamp.** Any drag that ends without hitting Trash/Junk is clamped so ≥60 px of the card stays on screen. A card can no longer be lost off-board. | Implemented. | `SOURCE-CONFIRMED` |
+| **Natural drag-out.** Grab a **file / imported-image** card normally and drag it; if the pointer **leaves the Scatter window** (and it moved >20 px, and it's not over the Trash/Junk zone) the gesture hands off to the native OS file drag (`startFileDragOut`, `mode: copy`). Inside the window = rearrange; past the window edge = take the file with you. | Implemented, builds, boots clean. **The native drop deposit into Explorer/Desktop is still not GUI-verified here.** | `VERIFIED CURRENT` (build/boot) · `NOT TESTED` (deposit) |
+| **Grip kept as fallback, de-emphasised.** The card-corner grip still works (relabelled "⇱ off the board", smaller, quieter — 55% hover opacity). It remains the known-good path until natural drag-out is confirmed by hand. | Implemented. | `SOURCE-CONFIRMED` |
+| Board card drag converted `onMouseDown/Move/Up/Leave` → `onPointerDown/Move/Up/Cancel/Leave`. No pointer capture (so dblclick-to-open is unaffected). `<img>` in image cards set `draggable={false}` so it can't start a native image drag instead of a reposition. Trash highlight is brighter (scale 1.28 + red glow). | Implemented, builds. | `SOURCE-CONFIRMED` |
+
+No new dependencies. `npm run build` ✅, `cargo build` ✅ (no Rust change), `npm run tauri dev`
+boots to a stable "Scatter" window, no errors. Interactive mouse behaviour (trash, natural
+drag-out, deposit) needs Michael's 4-test check — see end of this section.
 
 ---
 
@@ -147,32 +168,41 @@ Two separate on-disk locations (this matters for any backup):
 | `<img>` dragged from a web page / "copy image" | Image card referencing the **remote URL** (not downloaded). | `SOURCE-CONFIRMED` |
 | Overall character | Works, but "does NOT function as a rich file-management workflow"; treat every result as a reference to the underlying source. | `USER-VERIFIED` |
 
-## 7. Drag-OUT behavior — implemented 2026-08-30, deposit not yet GUI-verified
+## 7. Drag-OUT behavior — natural gesture (2026-08-30 UX pass); deposit not yet GUI-verified
 
-- **Baseline (`75edf08`) state:** did not work — only a `text/plain` path string, no file payload. `USER-VERIFIED`
-- **Now:** file and imported-image cards show a **"⇱ drag out" grip** on hover (bottom-left).
-  Dragging that grip calls `tauri-plugin-drag`'s `startDrag({ item: [<real artifacts\ path>],
-  icon, mode: "copy" })`, which runs a **native OS drag** carrying the actual file. The source
-  file in `artifacts\` is left in place (copy semantics). Note/link cards are still not
-  draggable out (intentional). `SOURCE-CONFIRMED`
-- **Verified:** frontend + Rust compile; app boots; the `drag_preview_icon` command
-  round-trips and writes `drag-preview.png` to app data (so the JS↔Rust path is live).
-  `VERIFIED CURRENT`
-- **Not verified:** that Windows Explorer / the Desktop / a mail compose / a browser upload
-  field actually receive the file on drop. This needs a hands-on mouse test — the audit has
-  no GUI automation. `tauri-plugin-drag` is the standard, supported mechanism for this and is
-  used exactly as documented, so the expectation is that it works; confirm before relying on it.
+- **Baseline (`75edf08`):** did not work — only a `text/plain` path string. `USER-VERIFIED`
+- **First pass:** worked only via a dedicated card-corner grip. `USER-VERIFIED`
+- **Now (natural gesture):** grab a **file** or **imported-image** card anywhere and drag it.
+  While the pointer is **inside** the Scatter window it just repositions the card. If the
+  pointer **leaves the window** — and the drag moved >20 px and the exit point is not over the
+  Trash/Junk zone — the gesture hands off to `startFileDragOut(item)` →
+  `tauri-plugin-drag`'s `startDrag({ item:[<real artifacts\ path>], icon, mode:"copy" })`,
+  a **native OS drag** carrying the actual file. The card stays on the board (copy semantics).
+  Note/link cards never do this. `SOURCE-CONFIRMED`
+- The **grip** ("⇱ off the board", bottom-left, quiet) is **kept as a fallback** and still
+  works via HTML5 `dragstart`. `SOURCE-CONFIRMED`
+- **Verified:** frontend + Rust compile; app boots clean; `drag_preview_icon` IPC round-trips
+  (writes `drag-preview.png`). `VERIFIED CURRENT`
+- **Not verified:** that Explorer / Desktop / mail / upload fields actually receive the file
+  on drop, and that the edge-handoff fires reliably in practice. Needs a hands-on mouse test
+  (no GUI automation here). `tauri-plugin-drag` is the standard mechanism, used per its docs.
   `NOT TESTED`
-- The file-card hint "Drag out or double-click to open" is now accurate.
 
 ## 8. Trash behavior — `SOURCE-CONFIRMED`
 
-- Drag a card onto the trash can → card leaves the board, is prepended to the Trash list with a `deletedAt` timestamp.
-- Click the can → modal listing trashed items (type + timestamp), each with **Restore**; plus **Empty Trash** and **Done**.
-- Restore → card returns to the board, nudged inside the viewport if it was near an edge.
-- "Empty Trash" clears the list. **The underlying file in `artifacts\` is not touched** — emptying Trash orphans it permanently (§5).
-- No "permanently delete this one item", and no confirmation on Empty Trash.
-- UX specifics (hover highlight, exact drop target): `NOT TESTED`.
+- **Hit-testing is pure cursor-vs-zone (2026-08-30 UX pass).** While dragging, the decision is
+  `pointer ∈ (trash-can rect inflated by 85 px, which also reaches the screen corner)`. Card
+  size, which corner you grabbed, and whether the card overlaps the can are **irrelevant** — a
+  huge file card grabbed by its top-left trashes exactly as easily as a tiny note. The visible
+  can is unchanged; the can + `.trashHot` highlight brighten (scale + red glow) when the
+  cursor is in the zone.
+- Release with the cursor in the zone → card → Trash list (prepended, `deletedAt` stamp).
+  Move the cursor out before releasing → cancel (card clamped back on-board, never stranded).
+- Click the can → modal: **Restore** per item, **Empty Trash**, **Done**.
+- "Empty Trash" clears the list. **The underlying file in `artifacts\` is not touched** — orphaned permanently (§5).
+- No "permanently delete this one item", no confirmation on Empty Trash.
+- Same enlarged-zone logic now applies to the **Junk cabinet** (55 px inflate).
+- Not GUI-verified this session, but the logic is now cursor-only. `NOT TESTED` (mouse)
 
 ## 9. Junk Drawer behavior — `SOURCE-CONFIRMED`
 
@@ -386,12 +416,15 @@ Multiple files dropped at once are fanned out diagonally so they don't stack exa
   - Link → opens the URL in your default browser.
   - Image → opens a large in-app preview overlay.
   - File → opens the file with your operating system's default app.
-- **Pull a file back out** — hover a file or imported-image card, then drag the small
-  **"⇱ drag out"** grip (bottom-left of the card) onto your Desktop or into a folder.
-  Windows receives the real file (a copy — Scatter keeps its own). *(Added 2026-08-30;
-  see WHERE WE ARE TODAY §7 for verification status.)*
-- **Delete** — drag the card onto the **trash can** (bottom-right). Recoverable.
-- **Stash** — drag the card onto the **Junk Drawer** cabinet (upper-right). Not deleted,
+- **Take a file off the board** — grab a file or imported-image card and drag it **off the
+  Scatter window** onto your Desktop or into a folder. Inside Scatter you just move the card;
+  the moment the pointer leaves the window it becomes a real OS file drag. Windows receives
+  the actual file (a copy — Scatter keeps its own). A small **"⇱ off the board"** grip
+  (bottom-left, on hover) does the same thing and is the fallback if the edge gesture misses.
+  *(2026-08-30 — see WHERE WE ARE TODAY §7 for verification status.)*
+- **Delete** — drag the card so the **pointer** enters the trash can's zone (bottom-right —
+  it highlights) and release. Card size / where you grabbed it don't matter. Recoverable.
+- **Stash** — same gesture onto the **Junk Drawer** cabinet (upper-right). Not deleted,
   just out of sight.
 - **System tray** — right-click Scatter's tray icon for "Show Scatter", a short list of
   what's currently **On the Board** (click an item to jump to it), and "Quit Scatter".
