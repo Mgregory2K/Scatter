@@ -1075,7 +1075,6 @@ function App() {
                     background: c.hex,
                     border: activeNote.color === c.hex ? "3px solid #333" : "1px solid #ccc",
                     cursor: "pointer",
-                    title: c.label,
                   }}
                   onClick={() => updateActiveNote({ ...activeNote, color: c.hex })}
                   title={c.label}

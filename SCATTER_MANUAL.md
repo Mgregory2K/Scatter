@@ -3,8 +3,294 @@
 **Version:** 0.13 (package/config still tagged `0.1.0`)
 **Platform:** Windows / macOS / Linux desktop (Tauri 2 + React 19)
 **Repo:** https://github.com/Mgregory2K/Scatter
-**Status:** Working prototype / daily-driver candidate. Not yet built into distributable binaries.
+**Status:** Working prototype used as a spatial reference board. Compiles (frontend + Rust); no installer produced yet.
 **Audience:** end users, and developers maintaining or extending the app.
+
+> **New to this project? Read [`WHERE WE ARE TODAY — 2026-08-30`](#where-we-are-today--2026-08-30) first.**
+> It is the authoritative, evidence-tagged snapshot of what Scatter actually does right now.
+> Where Parts 1–7 below, or the README files, disagree with it, that section wins.
+
+---
+
+# WHERE WE ARE TODAY — 2026-08-30
+
+> **This section is the authoritative snapshot of what Scatter is on 2026-08-30.** Where it
+> conflicts with Parts 1–7 of this manual, or with `README.md` / `SCATTER_README.md` /
+> `ChatGPT_snapshot_20260508_1509.md`, **this section wins.**
+>
+> **Evidence tags used below:**
+> - **`VERIFIED CURRENT`** — confirmed this session by running tooling or inspecting the live machine (git, npm/tsc/cargo output, on-disk data).
+> - **`SOURCE-CONFIRMED`** — unambiguously determined by reading the code at commit `7de18af`.
+> - **`USER-VERIFIED`** — asserted by the project owner from hands-on use of the running app (2026-08-30).
+> - **`NOT TESTED`** — not provable either way without the interactive GUI test matrix; code may imply a behavior but it is unconfirmed.
+> - **`FUTURE / ROADMAP`** — appears in planning docs or the original vision; not built.
+
+## 1. Canonical commit & repo state — `VERIFIED CURRENT`
+
+- Authoritative working copy: `C:\Projects\Scatter\current\`
+- GitHub: `Mgregory2K/Scatter`, branch `main`
+- Commit at audit start: `7de18af` — "Clean repo to canonical state (2026-08-30)"; tag `v0.13`
+- `git status` clean; local `HEAD` == `origin/main`; ahead/behind `0/0`
+- This audit adds exactly one commit — `Establish verified Scatter baseline (2026-08-30)` —
+  containing the one-line frontend build fix plus this manual's corrections. No other code change.
+- `C:\Projects\Scatter\Archive\` holds prior scratch, duplicates, and the pre-git copy. **Not authoritative for anything.**
+
+## 2. Build & run result — `VERIFIED CURRENT`
+
+Environment: Windows 11, Node 24.13.0, npm 11.6.2, Rust 1.95.0, WebView2 runtime 151.
+
+| Step | Result |
+|---|---|
+| `npm install` | ✅ 74 packages, exit 0. `npm audit`: 5 vulnerabilities (2 low, 3 high) in the dev-toolchain dependency tree — not yet reviewed. |
+| `npm run build` (`tsc && vite build`) **at `7de18af`** | ❌ **FAILS** — `src/App.tsx(1078,21): error TS2353` — a `title:` property inside a `style={{}}` object literal (`tsc` is strict). |
+| Same, **after removing that one dead line** | ✅ `tsc` clean, `vite build` clean, `dist/` produced (index 0.49 kB, css 10.24 kB, js 225 kB). This is the fix in this commit. |
+| `cargo build` (`src-tauri`) | ✅ clean, exit 0, 4m46s. Tauri 2.11.1, `tauri-plugin-opener` 2.5.4, `tauri-plugin-fs` 2.5.1. |
+| `npm run tauri dev` | Not launched by the audit. `USER-VERIFIED` the app runs and "basically works as a spatial reference board". Dev mode runs Vite only (no `tsc`), so the TS error never blocked `dev`. |
+| `npm run tauri build` (full installer bundle) | `NOT TESTED` — both halves compile; MSI/NSIS packaging is unverified. No binary exists yet. |
+
+**Bottom line:** both halves compile. The production frontend build was broken at `7de18af` by one dead
+line; this commit fixes it. No installer/binary has been produced.
+
+## 3. Verified current functionality
+
+| Area | Behavior | Evidence |
+|---|---|---|
+| Overall | Runs as a **spatial reference board**: drop things, see them, move them, open them in place, send them to Junk/Trash, remove them. | `USER-VERIFIED` |
+| Board render | Corkboard surface; top-left toolbar (`+ Note`, lock, pin, always-on-top, colour-mode, Reset); Junk cabinet upper-right; trash can bottom-right; 2 starter notes on first run. | `SOURCE-CONFIRMED` |
+| Notes | `+ Note` and pasting text create note cards; double-click opens a title/body/6-colour editor; edits write through immediately (no save button). | `SOURCE-CONFIRMED` |
+| Move / stack | Cards drag to reposition; clicking or dragging raises z-order. | `SOURCE-CONFIRMED`; `USER-VERIFIED` (a primary interaction) |
+| Resize | Bottom-right handle; per-type minimum sizes. | `SOURCE-CONFIRMED` |
+| Colours | 6 note colours; toolbar toggles sequential vs random for new notes; persisted. | `SOURCE-CONFIRMED` |
+| Type identity | Non-note cards tinted by type + text badge (`NOTE/LINK/IMG/PDF/DOC/XLS/PPT/TXT/DATA/FILE`); file cards show an icon, "file kind", "✓ Stored in Scatter", size, and a "Drag out or double-click to open" hint. | `SOURCE-CONFIRMED` |
+| Preview | Image cards render an `<img>` (stored image = embedded data URL; web image = remote URL). Non-image files show an icon only — no PDF/office preview. Overall "little to no meaningful in-board preview experience". | `SOURCE-CONFIRMED` (img element) + `USER-VERIFIED` (preview is thin) |
+| Open in place | Note → editor. Link → default browser. Stored image → in-app preview overlay. File → `open_artifact_path` shells `explorer.exe <path>` (Win). | `SOURCE-CONFIRMED` mechanism; per-type result for pdf/docx/xlsx `NOT TESTED`; `USER-VERIFIED` "open/use the referenced item where supported" |
+| Toasts | Transient status messages, auto-clear ~3.2 s. | `SOURCE-CONFIRMED` |
+
+## 4. Persistence behavior
+
+- Board objects, Trash list, Junk list, and settings are each mirrored to `localStorage` on
+  every change and reloaded on startup. `SOURCE-CONFIRMED`
+- All four keys are present on disk **right now**, across multiple compacted leveldb files
+  (i.e. written over many sessions): `scatter-board-v13-artifact-import`,
+  `scatter-trash-v13-artifact-import`, `scatter-junk-v13`, `scatter-settings-v01`. `VERIFIED CURRENT`
+- `scatter-settings-v01` on disk = `{"isLocked":false,"isAlwaysOnTop":…,"randomizeColors":…}` —
+  matches source. `isPinned` is **not** stored. `VERIFIED CURRENT` / `SOURCE-CONFIRMED`
+- Persists across restart: board cards (position / size / colour / body), Trash, Junk,
+  `isLocked`, the `isAlwaysOnTop` flag, `randomizeColors`. `SOURCE-CONFIRMED` + on-disk evidence
+- Does **not** persist / re-apply:
+  - Pinned/fullscreen state — never saved.
+  - **`isAlwaysOnTop` is restored into React state but never re-applied to the OS window on
+    launch** (the mount effect calls `setIsAlwaysOnTop(...)` but not `appWindow.setAlwaysOnTop(...)`).
+    After a restart the toolbar shows "on" while the window is not actually on top until toggled. `SOURCE-CONFIRMED`
+- End-to-end cross-restart fidelity of every field: `NOT TESTED` (not walked through
+  interactively) — but the storage mechanism and the on-disk data are confirmed.
+- **No export, no backup, no snapshot, no recovery.** Board state lives only in the WebView2
+  profile (see §5). `SOURCE-CONFIRMED`
+
+## 5. Filesystem / artifact behavior — `VERIFIED CURRENT`
+
+Two separate on-disk locations (this matters for any backup):
+
+| What | Where (Windows) | Confirmed on this machine |
+|---|---|---|
+| Imported files | `%APPDATA%\com.micha.scatter\artifacts\<nanosecond-id>\<original-filename>` | **36 folders, 3.9 MB** (e.g. `Michael Gregory Resume.docx`, `Articles of Organization.pdf`, `Organize-Downloads.ps1`) |
+| Board / trash / junk / settings | `%LOCALAPPDATA%\com.micha.scatter\EBWebView\Default\Local Storage\leveldb\` | leveldb (~2.5 MB) containing all four `scatter-*` keys |
+
+- Every dropped or pasted **file / screenshot** is byte-copied into its own `artifacts\<id>\`
+  folder by the `import_artifact` Rust command; the original filename is kept (sanitised, ≤180 chars).
+  `SOURCE-CONFIRMED` + `VERIFIED CURRENT`
+- **Nothing ever deletes from `artifacts\`.** There is no `delete_artifact` command. Move-to-Trash,
+  Move-to-Junk, "Empty Trash", "Empty Junk Drawer", "Delete", and "Reset" all operate purely on
+  the in-memory / localStorage card lists. Files accumulate permanently — the 36 folders on disk
+  are direct evidence. `SOURCE-CONFIRMED` + `VERIFIED CURRENT`
+- Practical consequence, per the owner: a dropped file or web resource behaves as a
+  **reference / pointer** you can reposition and open — **not** something you rename, re-file,
+  extract, or manage. **Scatter is not a file manager.** `USER-VERIFIED`
+
+## 6. Drag-IN behavior
+
+| Input | Result | Evidence |
+|---|---|---|
+| File(s) from Explorer onto the board | Copied into `artifacts\`; file card (or image card w/ thumbnail for images). Multiple files fan out diagonally. | `SOURCE-CONFIRMED` + `VERIFIED CURRENT` |
+| File dropped onto the Junk cabinet | Imported straight into Junk, not the board. | `SOURCE-CONFIRMED` |
+| Screenshot / image via Ctrl+V | Copied into `artifacts\`; image card with embedded preview. | `SOURCE-CONFIRMED` |
+| Plain text via Ctrl+V or drop | Note card (title = first 50 chars). | `SOURCE-CONFIRMED` |
+| URL via Ctrl+V or drop | Link card (hostname title) — or image card if the URL ends in an image extension. | `SOURCE-CONFIRMED` |
+| `<img>` dragged from a web page / "copy image" | Image card referencing the **remote URL** (not downloaded). | `SOURCE-CONFIRMED` |
+| Overall character | Works, but "does NOT function as a rich file-management workflow"; treat every result as a reference to the underlying source. | `USER-VERIFIED` |
+
+## 7. Drag-OUT behavior — **does not work**
+
+- **You cannot drag a card out of Scatter to the Windows desktop, an Explorer folder,
+  Gmail / Outlook, Teams, or a browser upload field.** `USER-VERIFIED`
+- In source: only `type === "file"` cards set `draggable`; their `onDragStart` only puts the
+  stored **path string** into `text/plain`. No file payload, no `DownloadURL`, no native drag.
+  Images, notes, and links are not draggable out at all. `SOURCE-CONFIRMED`
+- The file-card hint "Drag out or double-click to open" is therefore **misleading** — "drag out" does nothing useful.
+- **Do not describe outbound drag as working anywhere.**
+
+## 8. Trash behavior — `SOURCE-CONFIRMED`
+
+- Drag a card onto the trash can → card leaves the board, is prepended to the Trash list with a `deletedAt` timestamp.
+- Click the can → modal listing trashed items (type + timestamp), each with **Restore**; plus **Empty Trash** and **Done**.
+- Restore → card returns to the board, nudged inside the viewport if it was near an edge.
+- "Empty Trash" clears the list. **The underlying file in `artifacts\` is not touched** — emptying Trash orphans it permanently (§5).
+- No "permanently delete this one item", and no confirmation on Empty Trash.
+- UX specifics (hover highlight, exact drop target): `NOT TESTED`.
+
+## 9. Junk Drawer behavior — `SOURCE-CONFIRMED`
+
+- Drag a board card onto the cabinet, **or** drop a file directly onto it → item goes to the Junk list (not the board).
+- Click the cabinet → modal: per item **Put on Board** and **Delete**; plus **Empty Junk Drawer** and **Done**. The note editor also has a **Move to Junk** button.
+- Cabinet shows a live count ("N stashed" / "Drop here").
+- "Delete" / "Empty Junk Drawer" remove only the card record — **the file stays in `artifacts\`** (§5).
+- Junk vs Trash is intentional: Trash = "might undo"; Junk = "keep, out of sight".
+
+## 10. Pin / Lock / keyboard behavior
+
+| Feature | Behavior | Evidence |
+|---|---|---|
+| Pin (📍 toolbar, or Ctrl+Alt+S) | Toggles **borderless fullscreen** via `appWindow.setFullscreen()`. | `SOURCE-CONFIRMED` |
+| Esc while pinned | Exits fullscreen **and** force-clears always-on-top. | `SOURCE-CONFIRMED` |
+| Pin persistence | None — not saved, never restored on launch. | `SOURCE-CONFIRMED` |
+| "Can't accidentally minimize / lose it" | **Not implemented.** No `skipTaskbar`, no minimize suppression, no monitor targeting. Win+D / taskbar behaviour `NOT TESTED`, but nothing in code prevents it. | `SOURCE-CONFIRMED` (absence) |
+| Multi-monitor | No monitor selection or placement memory. | `SOURCE-CONFIRMED` |
+| Always-on-top (⬇️/⬆️ toggle) | `appWindow.setAlwaysOnTop()`. Flag persists; **not re-applied on launch** (§4). | `SOURCE-CONFIRMED` |
+| Lock (🔓/🔒, Ctrl+Alt+B) | Gates card drag, resize, note-editor open, opening files/links/images, paste-import, drop-import; disables every toolbar button except the lock toggle; shows a "LOCKED" watermark. Persists and is honoured on reload. | `SOURCE-CONFIRMED` |
+| Keyboard shortcuts | `Ctrl+Alt+S` (pin), `Ctrl+Alt+B` (lock), `Esc` (unpin). Registered as DOM `keydown` listeners on `window`. | `SOURCE-CONFIRMED` |
+| Global shortcuts | **None.** No `tauri-plugin-global-shortcut` (absent from `Cargo.toml`). Shortcuts fire only when the Scatter window has focus. **Do not call them "global".** | `SOURCE-CONFIRMED` |
+
+## 11. Current architecture summary
+
+- **Shell:** Tauri 2.11.1 (Rust core + Windows WebView2). Single window, 1200×800,
+  `dragDropEnabled: false` (deliberate — lets the HTML layer handle drops), `csp: null`,
+  identifier `com.micha.scatter`, `version 0.1.0`.
+- **Frontend:** React 19 + TypeScript 5.8, built by Vite 7. **All application logic is in
+  `src/App.tsx` (~1,120 lines); all styling in `src/App.css` (~750 lines).**
+- **Rust backend:** `src-tauri/src/lib.rs` — two commands only:
+  `import_artifact(fileName, bytes)` (write to `artifacts\<nanos-id>\`, return metadata) and
+  `open_artifact_path(path)` (shell `explorer.exe` / `open` / `xdg-open`). Plugins initialised:
+  `opener`, `fs` (`fs` is unused from the frontend).
+- **State / persistence:** three React arrays (`objects`, `trash`, `junk`) + a settings object,
+  mirrored to WebView2 `localStorage`. Files on disk under Roaming `%APPDATA%`; board state under
+  `%LOCALAPPDATA%\…\EBWebView`. No database. No network calls originate from Scatter itself
+  (remote image/link cards are fetched by the webview from their URLs).
+- **No** tests, CI, linter, or formatter config. **No** produced binary.
+
+## 12. Documentation-vs-reality matrix
+
+Reviewed: `README.md`, `SCATTER_README.md`, this manual's Parts 2–7, `ChatGPT_snapshot_20260508_1509.md`.
+
+| Source | Claim | Reality | Verdict |
+|---|---|---|---|
+| `README.md` (root) | "Tauri + React + Typescript … This template should help get you started" | Untouched Vite/Tauri template readme, not a Scatter doc. | **STALE / NOT A PROJECT DOC** |
+| `SCATTER_README.md` | "Drag anything in — files, screenshots, links, text" | Works, as references; not file-management. | **PARTIALLY TRUE** (`USER-VERIFIED`) |
+| `SCATTER_README.md` | "Drag anything out — grab files and pull them back … No export steps. Just drag." | Non-functional. | **FALSE** (`USER-VERIFIED`) |
+| `SCATTER_README.md` | "Pin it — Fullscreen + always-on-top … Ctrl+Alt+S" | Fullscreen: yes. Always-on-top: separate manual toggle, not part of pin, not re-applied after restart. Shortcut: window-focus only. | **PARTIALLY TRUE** |
+| `SCATTER_README.md` | "Lock it — prevents accidental moves/edits — Ctrl+Alt+B" | Accurate. | **TRUE** (`SOURCE-CONFIRMED`) |
+| `SCATTER_README.md` | "Color your notes — 6 colors + randomize" | Accurate. | **TRUE** |
+| `SCATTER_README.md` | "Junk Drawer — stash without deleting; restore/delete" | Accurate. | **TRUE** |
+| `SCATTER_README.md` | "Trash — drag to delete; recover from trash" | Accurate for the card; the underlying file is never deleted. | **TRUE (with caveat)** |
+| `SCATTER_README.md` | "Double-click a card — open it with your OS default app" | Notes/links/images handled in-app or via browser; files via `explorer.exe <path>`. Per-type default-app result unconfirmed. | **PARTIALLY TRUE / NOT TESTED** |
+| `SCATTER_README.md` | "Local only … Everything lives in `AppData/Scatter/`" | Local: yes. Paths are `com.micha.scatter/artifacts/` (Roaming) **and** `…/EBWebView` (Local) — not `AppData/Scatter/`. | **PARTIALLY TRUE (path wrong)** |
+| `SCATTER_README.md` | "Board layout saved to browser localStorage. Clear your browser cache and you lose it." | It's the WebView2 profile, not a browser; no "browser cache" to clear, but clearing the app's web data / `EBWebView` folder destroys the board. No export exists. | **PARTIALLY TRUE / MISLEADING** |
+| `SCATTER_README.md` | "No search / No tags / Single-machine / No cloud" | Accurate. | **TRUE** |
+| `SCATTER_README.md` | "Coming Soon — v0.14 Google Drive backup; v0.15 PDF thumbnails, richer link previews" | Not started. | **ASPIRATIONAL / ROADMAP** |
+| `SCATTER_README.md` | Install: `npm install && npm run tauri dev` | Works. (Production `npm run tauri build` needs the one-line fix in this commit.) | **TRUE** (`VERIFIED CURRENT`) |
+| this manual, Part 2.1 | "Drag a file … copies the file into Scatter's own storage" | Correct — verified on disk (36 files). | **TRUE** (`VERIFIED CURRENT`) |
+| this manual, Part 2.2 | "File → opens with your OS default app" | Mechanism is `explorer.exe <path>`; per-type result `NOT TESTED`. | **PARTIALLY TRUE / NOT TESTED** |
+| this manual, Part 2.7 | "Lock and Always-on-top persist between sessions" | Both persist as flags; **always-on-top is not re-applied to the window on launch**. Lock is honoured. | **PARTIALLY TRUE** — corrected in this revision |
+| this manual, Part 2.9 | localStorage "kept in the app's own data folder" | More precisely: the WebView2 profile under `%LOCALAPPDATA%`, separate from `artifacts\` under Roaming `%APPDATA%`. | corrected in this revision |
+| this manual, Part 3.2 | repo layout (pre-cleanup) | Listed removed scratch files. | **STALE** — rewritten in this revision |
+| this manual, Part 3.8 | "no node_modules/dist/target … app has not been compiled" | `npm install` + both compiles now done; `artifacts\` shows real prior use. | **STALE** — corrected in this revision |
+| this manual, Part 5 B1 | `title:` in `style` object bug | Real; **fixed in this commit.** | resolved |
+| `ChatGPT_snapshot_…md` | "Next Phase" 9-item backlog; "killer feature" outbound drag; SQLite; multi-board; multi-monitor; ambient intelligence; temporal decay | Concept / roadmap material. Junk Drawer (#7) and visual identity (#3) done; double-click (#1) partial; the rest not built. | **ROADMAP / HISTORICAL** |
+
+## 13. Genuine defect / gap list
+
+Categories: **P0** core loop broken · **P1** data / artifact-loss risk · **P2** major friction ·
+**P3** polish / hygiene · **FUTURE IDEA** (capability, not a defect).
+
+**P0 — core loop broken:** *none.* The board's real loop — drop → see → move → open-in-place →
+Junk/Trash → remove — functions (`USER-VERIFIED` "basically works").
+
+**P1 — data / artifact-loss risk**
+- **P1-a — Board state has one fragile home and no backup.** Everything except the raw files
+  lives only in the WebView2 leveldb (`%LOCALAPPDATA%\…\EBWebView`). Clearing the app's web
+  data, a profile corruption, or a change to the app identifier destroys every card, position,
+  note body, link, and the Trash/Junk lists — no export, no recovery. `SOURCE-CONFIRMED`
+- **P1-b — "Delete" never deletes the file; orphans accumulate silently.** Trash/Junk/Empty/Reset
+  only drop card records. `artifacts\` already holds 36 files / 3.9 MB with no UI to see or
+  reclaim them, and once the card record is gone the file is unreferenced forever.
+  `SOURCE-CONFIRMED` + `VERIFIED CURRENT`
+
+**P2 — major friction**
+- **P2-a — Production build was broken by one dead line** (`title:` in a `style` object,
+  `src/App.tsx:1078`); `npm run tauri build` could not succeed at `7de18af`. **Fixed in this commit.** `VERIFIED CURRENT`
+- **P2-b — Nothing comes back out.** No outbound drag, no "reveal in folder", no "save a copy",
+  no export. The only exits from Scatter are "open it where it already is" or "delete the card".
+  `USER-VERIFIED` + `SOURCE-CONFIRMED` — *tracked as FUTURE, not scheduled; it is out of scope for the reference-board framing.*
+- **P2-c — Always-on-top lies after a restart.** Flag shows enabled; window isn't actually on top until re-toggled. `SOURCE-CONFIRMED`
+- **P2-d — "Pinned" is just fullscreen.** Does not prevent minimize / taskbar / monitor loss, which was a core promise of the concept. `SOURCE-CONFIRMED` (absence); taskbar interaction `NOT TESTED`
+- **P2-e — Shortcuts require window focus.** Not global; you must click Scatter first. `SOURCE-CONFIRMED`
+- **P2-f — Thin preview.** Non-image artifacts are an icon only; no PDF / office / first-page preview. `USER-VERIFIED` + `SOURCE-CONFIRMED`
+- **P2-g — Web images / links are bare references.** Not cached; blank or dead offline or when the source moves. `SOURCE-CONFIRMED`
+
+**P3 — polish / hygiene**
+- `index.html` `<title>` = "Tauri + React + Typescript"; favicon = `vite.svg`.
+- Version drift: `0.1.0` in `package.json` / `Cargo.toml` / `tauri.conf.json` vs. "v0.13" everywhere else.
+- Package/crate name `scatter-react`.
+- Root `README.md` is the Tauri template, not a Scatter readme; no `LICENSE` file despite "MIT".
+- `.type-link` vs `.type-url` CSS class mismatch → link badges render with the default chip colour.
+- Dead CSS: `.junkDrawerWindow` / `.junkDropMessage` / `.junkStatus` (separate-window Junk UI, unused). Unused `src/styles.css` and `src/assets/*.svg`.
+- `dragleave` on `window` + `onMouseLeave` on `.board` can flicker the cabinet highlight and can drop a card "mid-air" if the cursor leaves the window during a fast drag. `SOURCE-CONFIRMED`; user impact `NOT TESTED`
+- `npm audit`: 2 low / 3 high (dev-dependency chain).
+- No CI, tests, lint, or formatting config.
+- `colorCursor` is a module global; sequential colour order resets on reload.
+
+**FUTURE IDEA — capabilities, explicitly NOT defects and NOT scheduled here**
+- Real outbound drag (`tauri-plugin-drag` or a native drag command) for files and images.
+- Local board **export / import** (`board.json` + a copy of `artifacts\`) — the no-cloud answer to backup.
+- Rolling autosave snapshots of board state.
+- `delete_artifact` command wired to Empty Trash / Junk delete, plus a storage-usage view.
+- "Really pinned" mode: `skipTaskbar`, suppress minimize, target/remember a monitor; optional true global shortcut.
+- PDF first-page thumbnails; rich link previews (title / favicon / OG image).
+- Multiple boards / "cognitive-state modes".
+- Right-click context menu (Open / Reveal in folder / Copy path / Duplicate / Move to Junk / Delete).
+- Ambient decay (stale notes fade); board-as-wallpaper / click-through layer.
+
+## 14. Recommended next release — **v0.13.1, "verified baseline hardening"**
+
+**Not v0.14.** In the roadmap v0.14 means Google Drive backup, which is premature and
+off-philosophy right now. The smallest release that materially moves Scatter forward is a
+**hardening-only** point release — *no new capability*:
+
+1. **The one-line build fix** (this commit) — `npm run tauri build` can succeed.
+2. **Version alignment** → `0.13.1` in `package.json`, `Cargo.toml`, `tauri.conf.json`.
+3. **Fix "always-on-top lies after restart"** (P2-c) — call `appWindow.setAlwaysOnTop(saved)` in the startup effect (~2 lines).
+4. **`index.html` `<title>` → "Scatter"** + a real favicon (P3) — cosmetic, trivial.
+5. **`.type-link` → `.type-url`** (or add the class) so link badges are coloured (P3) — one line.
+6. **Produce the first real `npm run tauri build` artifact** and confirm the installer runs.
+
+That is the whole release: removes the build blocker, stops one lie, ships the first
+distributable binary — without touching architecture or adding features.
+
+**Then (separate — the real v0.14 candidate; the roadmap headline should change):**
+- **Board export / import** (addresses P1-a) and **`delete_artifact` + Empty-Trash/Junk wiring**
+  (addresses P1-b). These are the only P1 risks and both are on-philosophy (protect the chaos,
+  don't complicate it). Recommend this **replaces "Google Drive backup" as the v0.14 goal.**
+
+## 15. Future ideas vs. current defects — the boundary
+
+Everything in **§13 P0–P3** is something wrong with what Scatter claims or tries to do **today**.
+Everything in **§13 FUTURE IDEA** and **§14's "Then"** is **new capability** — worth doing, but
+not a bug and not required for the current reference-board product to be honest and stable.
+
+- Do **not** log roadmap ambition (outbound drag, SQLite, multi-board, AI / ambient features) as defects.
+- Do **not** schedule any of it into the v0.13.1 hardening release.
+- Philosophy gate for anything above: *does it reduce friction in drop → see → move → open →
+  stash, or merely add capability?* Export/import and `delete_artifact` pass (they protect the
+  core loop). Drive sync, multi-board, previews, and ambient intelligence are capability — real, but later.
 
 ---
 
@@ -125,7 +411,11 @@ A 1990s-style trash can pinned bottom-right.
 | ⬇️ / ⬆️ Always-on-top | *(button only)* | Keep the window above all other windows |
 | **Esc** | — | Unpin (exit fullscreen) if pinned |
 
-Lock and Always-on-top persist between sessions. Pin state does **not** persist.
+Lock persists between sessions and is re-applied on launch. The Always-on-top **flag**
+persists too, but is **not re-applied to the window on launch** (known bug, see
+[WHERE WE ARE TODAY §4](#4-persistence-behavior) / §13 P2-c) — after a restart the toolbar
+shows it "on" while the window is not actually on top until you toggle it. Pin state does
+**not** persist at all.
 
 ### 2.8 Reset
 
@@ -135,16 +425,23 @@ The **Reset** button clears the current board layout only. You must type
 
 ### 2.9 Where your data lives
 
-**Imported files** (the source of truth) are copied into your OS app-data directory:
+Scatter keeps data in **two separate places** (confirmed on-disk, 2026-08-30):
+
+**1. Imported files** — every dropped/pasted file is byte-copied here, original name kept:
 
 ```
-Windows:  C:\Users\<you>\AppData\Roaming\com.micha.scatter\artifacts\<id>\<filename>
+Windows:  %APPDATA%\com.micha.scatter\artifacts\<nanosecond-id>\<filename>
+          (= C:\Users\<you>\AppData\Roaming\com.micha.scatter\artifacts\...)
 macOS:    ~/Library/Application Support/com.micha.scatter/artifacts/<id>/<filename>
 Linux:    ~/.local/share/com.micha.scatter/artifacts/<id>/<filename>
 ```
 
-**Board layout, trash, junk, and settings** are stored in the webview's `localStorage`
-under these keys:
+**2. Board layout, trash, junk, and settings** — in the WebView2 profile's `localStorage`
+(a leveldb), **not** the same folder as the files:
+
+```
+Windows:  %LOCALAPPDATA%\com.micha.scatter\EBWebView\Default\Local Storage\leveldb\
+```
 
 | Key | Contents |
 |---|---|
@@ -153,9 +450,11 @@ under these keys:
 | `scatter-junk-v13` | stashed cards |
 | `scatter-settings-v01` | `{ isLocked, isAlwaysOnTop, randomizeColors }` |
 
-This `localStorage` is kept in the app's own data folder and survives restarts and app
-updates. It is **not** synced anywhere and there is currently **no built-in export/backup**.
-If you want a backup today, copy the `artifacts/` folder — the files are the important part.
+This survives restarts and app updates. It is **not** synced and there is currently **no
+built-in export/backup** (see WHERE WE ARE TODAY §13 P1-a). To back up today you must copy
+**both** locations — the `artifacts\` folder *and* the `EBWebView` folder. Copying only
+`artifacts\` preserves the files but loses every card position, note body, link, and the
+Trash/Junk lists.
 
 ### 2.10 Known limitations (as of v0.13)
 
@@ -189,41 +488,53 @@ If you want a backup today, copy the `artifacts/` folder — the files are the i
 | Database | none |
 | Network | none |
 
-### 3.2 Repository layout (`current/` is the real project)
+### 3.2 Repository layout — accurate as of commit `7de18af` (+ this baseline commit)
+
+Every tracked file in `C:\Projects\Scatter\current\` (the only authoritative working copy):
 
 ```
 current/
 ├── src/
-│   ├── App.tsx           ← ENTIRE frontend: state, logic, UI (~1,120 lines)
-│   ├── App.css           ← ENTIRE stylesheet (~750 lines)
-│   ├── main.tsx          ← React root
-│   ├── styles.css        ← leftover Vite template CSS (unused)
-│   └── assets/           ← leftover Vite template SVGs (unused)
+│   ├── App.tsx              ← ENTIRE frontend: state, logic, UI (~1,120 lines)
+│   ├── App.css              ← ENTIRE stylesheet (~750 lines)
+│   ├── main.tsx             ← React root (StrictMode → <App/>)
+│   ├── styles.css           ← leftover Vite-template CSS, not imported anywhere (dead)
+│   ├── vite-env.d.ts        ← Vite type reference
+│   └── assets/              ← react.svg, tauri.svg, typescript.svg, vite.svg — leftover, unused
 ├── src-tauri/
-│   ├── src/lib.rs        ← Rust commands: import_artifact, open_artifact_path
-│   ├── src/main.rs       ← entry point → scatter_react_lib::run()
-│   ├── Cargo.toml        ← crate name: scatter_react_lib
-│   ├── tauri.conf.json   ← window config, bundle config
-│   └── capabilities/default.json ← permission allowlist
-├── index.html            ← still titled "Tauri + React + Typescript"
-├── package.json          ← name "scatter-react", version 0.1.0
-├── vite.config.ts
-│
-├── App.tsx, App.css, lib.rs          ← STALE loose copies of an earlier v0.13 draft (857/664/149 lines)
-├── scatter_v013_step1_replacement_files/   ┐
-├── scatter_v013_step2_file_card_visual_trust/ │ historical incremental-build snapshots,
-├── scatter_v013_step3_junk_drawer_capture/    │ each a near-duplicate of the whole source
-├── scatter_v013_step3b_cabinet_safe_reset/  ┘
-├── ChatGPT_snapshot_20260508_1509.md     ← the PLAN (see Part 4)
-├── Scatter_source_snapshot_*.txt         ← full source dump, text
-├── scatter_app.txt                       ← binary `tree` output (not useful)
-├── files (10).zip                        ← packaged deliverable archive
-├── SCATTER_README.md                     ← the real README
-└── README.md                             ← still the Tauri template README
+│   ├── src/lib.rs           ← Rust commands: import_artifact, open_artifact_path
+│   ├── src/main.rs          ← entry point → scatter_react_lib::run()
+│   ├── Cargo.toml           ← package "scatter-react" 0.1.0; lib name scatter_react_lib
+│   ├── Cargo.lock
+│   ├── build.rs             ← tauri_build::build()
+│   ├── tauri.conf.json      ← window + bundle config (productName "Scatter", id com.micha.scatter)
+│   ├── capabilities/default.json  ← permission allowlist
+│   ├── icons/              ← app icons (png/ico/icns + Windows Store logos)
+│   └── .gitignore          ← ignores /target, /gen/schemas
+├── public/                 ← tauri.svg, vite.svg (served static)
+├── index.html              ← ⚠ still titled "Tauri + React + Typescript", favicon vite.svg
+├── package.json            ← name "scatter-react", version 0.1.0
+├── package-lock.json
+├── tsconfig.json           ← strict; noUnusedLocals / noUnusedParameters
+├── tsconfig.node.json
+├── vite.config.ts          ← React plugin; dev server fixed to port 1420
+├── .gitignore              ← node_modules, dist, target all ignored
+├── .vscode/extensions.json ← recommends tauri + rust-analyzer
+├── README.md               ← ⚠ still the stock Tauri template readme (not a Scatter doc)
+├── SCATTER_README.md       ← the real user-facing README (some claims stale — see §12)
+├── SCATTER_MANUAL.md       ← this file
+└── ChatGPT_snapshot_20260508_1509.md  ← original concept brief + "Next Phase" backlog (roadmap/historical)
 ```
 
-There is also a sibling `C:\Projects\Scatter\previous\` directory — an older,
-pre-git working copy. Not part of the repo.
+Build outputs (`node_modules/`, `dist/`, `src-tauri/target/`) are git-ignored and exist
+locally after `npm install` + a build; they are not tracked.
+
+**Removed from the repo on 2026-08-30** (commit `7de18af`; physical copies kept in
+`C:\Projects\Scatter\Archive\`): stale loose `App.tsx` / `App.css` / `lib.rs`; the four
+`scatter_v013_step*/` incremental snapshots; `Scatter_source_snapshot_*.txt`; `scatter_app.txt`;
+`files (10).zip`. Also archived (were never in the repo): `previous/`, `local-docs/`, and the
+June-2026 `SCATTER_BUILD_COMPLETE.md` / `SCATTER_COLOR_GUIDE.md` / `SCATTER_SHIPPING_CHECKLIST.md` /
+`GITHUB_SHIPPING_GUIDE.md`. **Nothing in `Archive\` is authoritative.**
 
 ### 3.3 Data model
 
@@ -268,8 +579,8 @@ Helpers: `safe_file_name`, `artifact_id` (nanosecond timestamp), `extension_for`
 `artifact_root` (→ `app_data_dir()/artifacts`).
 
 Note: `tauri-plugin-fs` is initialized but the frontend never calls it directly — all
-file writes go through `import_artifact`. The `SCATTER_BUILD_COMPLETE.md` doc mentions a
-third command `validate_artifact_exists()`; it was never implemented.
+file writes go through `import_artifact`. An earlier build-notes doc (now in `Archive/`)
+mentions a third command `validate_artifact_exists()`; it was never implemented.
 
 ### 3.5 Permissions (`capabilities/default.json`)
 
@@ -314,12 +625,16 @@ npm run tauri dev      # dev: Vite on :1420 + Tauri window, hot reload
 npm run tauri build    # release: tsc → vite build → native bundle in src-tauri/target/release/
 ```
 
-Requirements: Node 18+, Rust toolchain, and the platform's Tauri prerequisites
-(WebView2 on Windows — preinstalled on Win11; `webkit2gtk` on Linux).
+Requirements: Node 18+ (verified with Node 24), Rust toolchain (verified 1.95), and the
+platform's Tauri prerequisites (WebView2 on Windows — preinstalled on Win11; `webkit2gtk` on Linux).
 
-There is currently **no `node_modules/`, no `dist/`, and no `target/` build** in the tree —
-the app has not been compiled into a binary yet. There is no CI, no test suite, no linter
-config.
+**Build status, verified 2026-08-30** (see WHERE WE ARE TODAY §2 for detail):
+
+- `npm install` ✅ · `cargo build` ✅ · `npm run build` ✅ *only after* the one-line fix in
+  the baseline commit (`7de18af` failed with `TS2353` at `src/App.tsx:1078`).
+- `npm run tauri dev` — `USER-VERIFIED` runs.
+- `npm run tauri build` (full installer) — not yet run; **no distributable binary exists**.
+- No CI, no test suite, no linter/formatter config.
 
 ---
 
@@ -327,13 +642,17 @@ config.
 
 ### 4.1 The plan documents
 
-| Document | What's in it |
-|---|---|
-| `current/ChatGPT_snapshot_20260508_1509.md` | **The primary plan.** Contains (a) the original concept brief + competitive analysis, and (b) a section titled **"Scatter — Next Phase (The 'Daily Driver' Phase)"** with a 9-item prioritized backlog. |
-| `SCATTER_BUILD_COMPLETE.md` | v0.13 completion notes + a version roadmap (v0.14 Google Drive backup, v0.15 PDF thumbnails / link previews, v1.0 multi-monitor). |
-| `SCATTER_SHIPPING_CHECKLIST.md` / `GITHUB_SHIPPING_GUIDE.md` | Step-by-step release process (GitHub repo, build, tag, release, announce). |
-| `SCATTER_COLOR_GUIDE.md` | The color system rationale + examples. |
-| `SCATTER_README.md` | User-facing README (roadmap: v0.14 Drive backup, v0.15 PDF thumbnails). |
+> Parts 4–7 predate the 2026-08-30 audit. They are kept for the roadmap reasoning, but
+> **WHERE WE ARE TODAY (top of this file) is authoritative** wherever they disagree —
+> especially on backlog item #1 (double-click) and #2 (outbound drag).
+
+| Document | Location | What's in it |
+|---|---|---|
+| `ChatGPT_snapshot_20260508_1509.md` | **in repo** | **The primary plan.** (a) original concept brief + competitive analysis, (b) "Scatter — Next Phase" with a 9-item prioritized backlog. |
+| `SCATTER_BUILD_COMPLETE.md` | `Archive/` | v0.13 completion notes + version roadmap (v0.14 Drive backup, v0.15 PDF thumbnails / link previews, v1.0 multi-monitor). |
+| `SCATTER_SHIPPING_CHECKLIST.md` / `GITHUB_SHIPPING_GUIDE.md` | `Archive/` | Step-by-step release process (GitHub repo, build, tag, release, announce). |
+| `SCATTER_COLOR_GUIDE.md` | `Archive/` | The color-system rationale + examples. |
+| `SCATTER_README.md` | **in repo** | User-facing README (roadmap: v0.14 Drive backup, v0.15 PDF thumbnails) — several feature claims are stale; see WHERE WE ARE TODAY §12. |
 
 ### 4.2 Status of the "Next Phase" backlog
 
@@ -389,7 +708,7 @@ gaps, polish, and hygiene.
 
 | # | Finding |
 |---|---|
-| B1 | In the note-editor color picker, the swatch `<button>` has `title: c.label` **inside the `style` object** (`src/App.tsx` ~line 1078). Not a valid CSS property — silently ignored. The real `title={c.label}` prop is also set, so it's harmless dead code. Remove it. |
+| B1 | ~~In the note-editor color picker, the swatch `<button>` has `title: c.label` **inside the `style` object** (`src/App.tsx:1078`).~~ **FIXED in the 2026-08-30 baseline commit** — the line was removed (a real `title={c.label}` prop already existed). It was also a hard `tsc` error (`TS2353`) that broke `npm run build`. |
 | B2 | `colorCursor` is a module-level mutable counter. Sequential colors continue from wherever the last note left off and reset to Yellow on reload — mildly surprising, not wrong. |
 | B3 | `App.css` still contains large blocks for a separate Junk-Drawer *window* (`.junkDrawerWindow`, `.junkDropMessage`, `.junkStatus`, …) that the current single-window implementation never renders. Dead CSS. |
 | B4 | `src/styles.css` and `src/assets/*.svg` are untouched Vite-template leftovers. `src/main.tsx` imports React template boilerplate only — fine, but the assets are unused. |
@@ -408,7 +727,7 @@ gaps, polish, and hygiene.
 | C5 | **No screenshot** at `docs/scatter-screenshot.png` (referenced by `SCATTER_README.md`). |
 | C6 | **No CI, no tests, no linting, no formatting config.** |
 | C7 | **`csp: null`.** Even a local app benefits from a restrictive CSP (`default-src 'self'`, plus whatever remote image hosts you decide to allow) — cheap hardening. |
-| C8 | **No build has ever been produced** — release readiness is unverified end to end (`npm run tauri build` has not been run in this tree). |
+| C8 | **No distributable build has been produced.** Frontend + Rust both compile (verified 2026-08-30); `npm run tauri build` (installer bundling) has not been run, so end-to-end release readiness is still unverified. |
 
 ---
 
@@ -495,4 +814,11 @@ announce post. Get it in front of real users before building v0.15 features.
 
 ---
 
-*Manual generated 2026-08-30 from the `current/` working tree (git HEAD `8d87d72`).*
+*Parts 1–7 first drafted 2026-08-30 from the `current/` working tree.*
+*`WHERE WE ARE TODAY — 2026-08-30` and the Part 2.7 / 2.9 / 3.2 / 3.4 / 3.8 / 5-B1 / 5-C8 / 4.1
+corrections added in commit `Establish verified Scatter baseline (2026-08-30)`, based on:
+git state, `npm install` + `tsc`/`vite`/`cargo` build output, on-disk inspection of
+`%APPDATA%\com.micha.scatter\artifacts\` and the WebView2 leveldb, full read of
+`src/App.tsx` + `src/App.css` + `src-tauri/**` at commit `7de18af`, and the project owner's
+verified statement of current runtime behavior. The interactive A–N GUI test matrix was
+deliberately not required; items that need it are tagged `NOT TESTED`.*
